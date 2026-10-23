@@ -23,6 +23,8 @@ Read in this order:
    defer; source scope primitives and borrowing remain open.
 9. [Callable values and reflection](callables.md): `do` blocks, captured dispatch
    contexts, generic invocation, bound words, and inspectable resolution evidence.
+10. [Proof-directed resource scopes](lean_borrows.md): isolated Lean proofs and
+    native cleanup insertion, including caller-selected pooling; integration remains open.
 
 **Status vocabulary:** RUNS means implemented and checked through the active
 pipeline; VALIDATED means machinery/probe evidence; RATIFIED means decided but

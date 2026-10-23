@@ -73,6 +73,7 @@ Status of the major features:
 | tiering & hot-swap, symbol-name-as-cache-key, sessions | RATIFIED (soprobe touches the dlsym venue) |
 | memory model, threading, stdlib strategy, tensors, macros, ledger tooling | OPEN (§11) |
 | dispatched resource cleanup backed by Zig `defer` | VALIDATED (`spike/scopeprobe.zig`); source callable values RUN, source scope primitives and ownership contracts remain OPEN |
+| proof-directed mutable views and last-use cleanup insertion | VALIDATED isolated [Lean/native probe](spike/lean_borrows/README.md); caller pooling, non-escape checks and modeled error cleanup; language integration remains OPEN |
 | export-only word declarations, imported re-exports, and lexical call/gate checks | RUNS (declaration_tunnel, reexport_chain, override; undeclared and missing-implementation negatives); typed contracts remain OPEN |
 
 ---

@@ -143,6 +143,7 @@ pack syntax, and module paths; they do not reach Zig compilation.
 | `binderprobe.zig` | two-section packs, no cross-fill, permuted named args -> one instance (4) |
 | `vecprobe.zig` | parametric type-words: pattern binding, unification, re-application provenance (5) |
 | `scopeprobe.zig` + `scope.zig` | synchronous cleanup with Zig defer and the active jpp dispatcher: caller overrides, pooling, errors, nested scopes, and the escaping-view limit; cleanup-error rejection in `scope_cleanup_error.zig` |
+| `lean_borrows/` | optional Lean 4.35 proof sidecar: disjoint views, non-escape, last-use cleanup insertion, and generated Zig with caller-selected pooling; run `sh spike/lean_borrows/run.sh` separately |
 | `soprobe.zig` | dlopen/dlsym symbol probing — the symbol-name-as-cache-key venue |
 | `tailcalls.zig` + `tailprobe*.zig` | guaranteed tail calls through the encoding; documents the comptime mutual-recursion landmine (§11) — slow to compile by design of the experiment |
 | `jpp.zig` | historical method-struct encoding still used by `tailcalls.zig`; not the active runtime |
@@ -150,6 +151,12 @@ pack syntax, and module paths; they do not reach Zig compilation.
 The obsolete v1 emitter, its generated harness, hand-transpiled demos, and
 old `.jpp` design sketches were removed. They remain available in git history;
 the retained probes each exercise a distinct mechanism.
+
+The [Lean borrowing probe](spike/lean_borrows/README.md) is isolated from
+`zig build probes` and the normal build. It additionally requires Lean 4.35.0;
+set `LEAN_BIN=/path/to/lean` if Lean is not on PATH. Its runner checks proofs,
+rejects unsafe toy programs, generates cleanup code, and tests that code through
+the active jpp dispatcher. Lean is not a dependency of the jpp compiler.
 
 ## Developing with GPT-6 Astra
 
