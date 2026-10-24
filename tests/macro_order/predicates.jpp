@@ -1,0 +1,4 @@
+export First, Second
+
+First(T::type)::bool = zig{ T == @import("syntax.zig").Expr }
+Second(T::type)::bool = zig{ T == @import("syntax.zig").Expr }

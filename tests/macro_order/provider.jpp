@@ -1,0 +1,12 @@
+using Base.Syntax
+using predicates
+using helper
+@defineMacro(ordered, orderedSyntax)
+export ordered, selectValue, <:
+
+# Both predicates accept syntax handles. This direct authored edge supplies
+# the only ordering between their otherwise competing methods.
+<:(First, Second) = true
+selectValue(<:First) = syntaxInteger(11)
+selectValue(<:Second) = syntaxInteger(22)
+orderedSyntax(expr) = throughHelper(expr)

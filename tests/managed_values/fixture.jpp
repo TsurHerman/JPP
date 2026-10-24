@@ -1,3 +1,4 @@
+using Base.Member
 export Handle, Failure, Choice, make, read, aliasNative, asResult, asChoice
 export isHeld, isEmpty, emptyHandles, created, freed, live, trace, clearTrace, finish
 export cleanup, readBorrowed, cleaned, invokeTwice

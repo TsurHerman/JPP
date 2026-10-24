@@ -46,6 +46,7 @@ Status of the major features:
 | predicates DEFINED from predicates (joins/meets), so `where` needs no boolean combinators | RUNS (pred_join) |
 | infix operators are ordinary overridable words: `\|\| && == < > <= >= + - * /`, precedence loosest-first with equality/comparisons at one level | RUNS (pred_join, value_equality, callable_values); operators can also be passed as values |
 | `@defineInfix` declares word syntax with precedence and associativity; exported syntax follows explicit imports | RUNS (binary word cases); each source file has fixed syntax before its bodies are parsed |
+| source macro handlers and imported `Base.Member` dot syntax | RUNS (`macro_*`); [contract](design/macros.md) |
 | postfix indexing `a[i, j]` calls the ordinary word `[](a, i, j)` | RATIFIED; parser and library methods unbuilt; prefix bracket construction remains OPEN |
 | explicit Base namespace/facade, recursive folder imports, wildcard siblings, and ordered public import-cycle interfaces | RUNS (base_folder, folder_modules, cycle_imports, cycle_folder, cycle_ambiguity, cycle_facade_ambiguity; facade, privacy and same-module ambiguity negatives) |
 | immutable local bindings name ANF values without repeating calls | RUNS (local_bindings, checkout; binding_* frontend rejection cases) |
@@ -80,7 +81,7 @@ Status of the major features:
 | shared ownership of managed values, including returned views and closure captures | RUNS (managed_values and managed_* cases); single-thread reference counting, lexical cleanup, trusted native adapters |
 | generic owned element storage, checked contiguous views and failure rollback | RUNS (Base.Memory, memory_owned, memory_failures, memory_sums); array construction syntax and multidimensional representation remain OPEN |
 | bounded early-stop folding and source-defined captured finalizers | RUNS (Base.Iteration, iteration, managed_finalizers); Memory lifecycle and policy are source methods over small backend leaves |
-| ownership optimization, exclusive mutation, threading, stdlib strategy, tensors, macros, ledger tooling | OPEN (§11) |
+| ownership optimization, exclusive mutation, threading, stdlib strategy, tensors, general macro quotation, ledger tooling | OPEN (§11) |
 | dispatched resource cleanup and opaque scoped borrows with structural result rejection | RUNS (Base.Scope, scoped_resource and scoped_* rejection cases); exclusive lease contracts remain OPEN |
 | proof-directed mutable views and last-use cleanup insertion | VALIDATED isolated [Lean/native probe](spike/lean_borrows/README.md); caller pooling, non-escape checks and modeled error cleanup; language integration remains OPEN |
 | export-only word declarations, imported re-exports, and lexical call/gate checks | RUNS (declaration_tunnel, reexport_chain, override; undeclared and missing-implementation negatives); typed contracts remain OPEN |
@@ -285,17 +286,22 @@ blend(a, b) = a + b
 =>(a, b) = (a, b)
 ```
 
-`@defineInfix(symbol, precedence[, associativity])` accepts an
+`@defineInfix(symbol, precedence[, associativity[, operandMode]])` accepts an
 identifier or a punctuation word, optionally double-quoted. Precedence is an
 integer from 0 through 255; higher values bind more tightly. Associativity is
 `left` (the default), `right`, or `none`. Thus `a blend b blend c` means
 `blend(blend(a, b), c)`, and `a => b => c` means `=>(a, =>(b, c))`.
 An unparenthesized chain containing `none`, or both left- and right-associative
 words at one precedence level, is rejected. Parentheses select the intended
-grouping explicitly. Lowering preserves ordinary eager call evaluation in
-written order; associativity changes grouping, not evaluation direction.
+grouping explicitly. Ordinary word lowering preserves eager call evaluation in
+written order; associativity changes grouping, not evaluation direction. The
+fourth argument defaults to `expression`; `name` consumes a name or numeric
+selector as the right operand. A registered macro receives that operand as
+syntax; without a macro, a name operand becomes a string argument.
+Name mode allows `left` or `none` association. It rejects `right`, since a
+right-associated infix subtree cannot remain a single literal selector.
 
-The directive is a built-in syntax declaration, not a general macro facility.
+The directive configures parsing; `@defineMacro` separately registers expansion.
 It supplies no word declaration, methods or implicit export. Put directives in the
 file's header before its first method or module constant; `using` and `export`
 may interleave with them. The module graph collects headers, resolves visible
@@ -303,7 +309,7 @@ syntax through ordinary imports, then parses each file with its fixed table.
 An exported word carries its binary syntax through `using`, re-exports,
 facades, folder aggregation and public import cycles. A private declaration
 stays local. Identical visible declarations coalesce; conflicting precedence
-or associativity is an error, including conflicts with imported Base syntax. Import
+or associativity or operand mode is an error, including conflicts with imported Base syntax. Import
 order does not choose between conflicting parsing rules. Caller context can
 change the method selected by a resulting call, but cannot reparse a library
 body or introduce binary syntax into that library.
@@ -324,10 +330,47 @@ Base declaration is not imported. Calls retain ordinary dispatch.
 Punctuation words use ASCII `! $ % & * + - / < = > ? ^ | ~`; the single `=`
 and language keywords are reserved. Punctuation is tokenized in maximal runs;
 separate adjacent words with whitespace, as in `a + *(b, c)` or `x = +(a, b)`.
-Dots, annotations (`::`, `<:`), splats,
-brackets and other structural punctuation remain parser syntax. This increment
-does not define member access, assignment/definition staging, short-circuit
-evaluation or general macros. Postfix indexing remains separate work.
+Annotations (`::`, `<:`), splats, brackets and other structural punctuation remain
+parser syntax. Dotted import paths and decimal literals remain lexical grammar;
+member-expression dots use the imported declaration described below. Assignment
+staging, short-circuit evaluation and postfix indexing remain separate work.
+
+**Source macros and member syntax (RUNS, 2026-10-24).**
+`@defineMacro(name, handler)` registers an ordinary jpp
+handler in the module header. The handler must have a local ordinary definition;
+an import or export-only requirement is insufficient, even if the macro is unused.
+Its exported word carries the registration through
+the same explicit import, facade, reexport and cycle boundaries as infix syntax.
+`@name(expr, ...)` supplies positional, unevaluated expression handles and requires
+one expression handle back. Nested expansion proceeds from the outside inward;
+dropped operands are not expanded or evaluated.
+
+`jppc` compiles and runs temporary Zig expansion hosts before final ANF lowering.
+Hosts invoke handlers through the ordinary dispatcher using the registration's
+declaration module `STATIC`. The handler's lexical context determines expansion;
+the future runtime caller cannot override it. There is no second interpreter,
+and extracting module headers executes no source code.
+Stage dependency collection includes callback signatures; it cannot discover
+dynamic jpp calls hidden in raw Zig, so native leaves must expose source
+dependencies. Generated hosts use a content-addressed cache under
+`.zig-cache/jpp-macros/` and the build's actual Zig executable.
+
+`Base.Syntax` provides immutable expression inspection and construction through
+ordinary library words. Original operand syntax retains caller bindings;
+`syntaxFreshName` prevents generated-binding collisions, while
+`syntaxCapture(anchor, text)` explicitly requests caller-scope lookup.
+Definition-site quotation, generated imports/definitions and general textual
+quote/splice facilities remain unbuilt. Closure syntax is opaque pass-through.
+The handles adapt the current parser nodes; the intended uniform AST in
+`src/ast.zig` remains unconsumed.
+
+`Base.Member` contains `@defineInfix(., 255, left, name)` and
+`@defineMacro(., memberSyntax)`, with the source body
+`memberSyntax(receiver, field) = syntaxProject(receiver, field)`. Importing
+`Base.Member`, `Base`, or a reexported `.` enables `record.field` and `tuple.0`.
+The core projection operation still validates members, bounds and field opacity.
+See [source macros](design/macros.md) for staging limits, constructors and
+validated regression coverage.
 
 **The complete shape of a method definition:**
 
@@ -938,7 +981,7 @@ The whole surface reduces to one mechanism:
   `:assign`, `:typed`, `:<:`, `:where`, `:for`); ground blocks are the
   one new atom (lexer captures the body raw). Two deliberate deltas from
   julia: heads are a CLOSED enum (exhaustive reader switches; macros
-  would arrive via a macrocall head, never new heads), and every node
+  arrive via a macrocall head, never new heads), and every node
   carries its source SPAN — JuliaSyntax's lesson, learned from julia's
   own decade paying for LineNumberNode provenance. There is no Stmt
   type: a bind is an `assign` node, a body is a `block` Expr. Exactly
@@ -948,16 +991,15 @@ The whole surface reduces to one mechanism:
 - **`{}` disambiguation (ratified, lexical, no lookahead):** `IDENT{`
   juxtaposed = curly application (julia's own `f{T}` rule);
   `zig{`/`c{`/`llvm{` = ground atom; otherwise block.
-- **The macro door stays open, cheaply.** Expr as a jpp comptime value
-  means macros would be comptime `Expr -> Expr` functions under ordinary
-  dispatch. Execution venue deliberately deferred — three viable paths:
-  transpiler-side mini-interpreter (macro bodies are comptime-only
-  code); compile-then-load bootstrap (MimIR's plugin move); or the
-  Futamura route — a Zig comptime interpreter specialized on a
-  comptime-known Expr tree IS compiled code (CTRE precedent). The
-  uniform layer is what keeps all three possible.
-  The implemented `@defineInfix` directive only configures lexical
-  binary-word syntax (§4); arbitrary macro definitions and execution remain OPEN.
+- **Source macro execution uses the ordinary compiler.** The staged
+  implementation (RUNS) compiles and runs Zig hosts that
+  invoke source handlers through the existing dispatcher, using each macro
+  registration's lexical declaration context. Immutable expression handles cross
+  the host boundary; the result is expanded before final ANF normalization.
+  `@defineInfix` configures grouping and operand mode, while `@defineMacro`
+  registers transformation. General quotation/splicing and definition-site
+  references remain OPEN; [the implemented contract](design/macros.md) describes
+  the narrower constructor interface and fresh-name guarantees.
 - **Parser bootstrap (proposed):** JuliaSyntax.jl could supply a reference
   corpus for shared Julia-like syntax after pre-extracting ground blocks and
   rewriting `:braces`/`:bracescat` to `:block`. Authored binary-word syntax now
@@ -1566,6 +1608,10 @@ print/algebra demo):
   Header discovery resolves exported syntax before body parsing. Standard
   operators are declared in Base and follow the same export/import boundaries;
   the compiler supplies no global operator syntax.
+  Source macros RUN through compiled Zig expansion hosts before final
+  normalization. `Base.Member` authors
+  dot syntax over core projection, and `Base.Syntax` supplies expression handles
+  and constructors backed by `src/syntax.zig`.
 - `tests/` — executable language cases replacing the original demo.
   `caller_context` exercises generic arithmetic supplied by the caller;
   `override` and `depth_override` exercise overrides reaching into

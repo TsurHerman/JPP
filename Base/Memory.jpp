@@ -1,5 +1,6 @@
 # Construction, rollback, finalization and range policy are source functions.
 # Native leaves provide typed storage, ownership transfer and checked access.
+using Base.Member
 using Base.Any
 using Base.Boolean
 using Base.Arithmetic

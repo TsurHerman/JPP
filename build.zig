@@ -34,6 +34,7 @@ pub fn build(b: *std.Build) void {
     const transpile = b.addRunArtifact(jppc);
     transpile.has_side_effects = true;
     transpile.setCwd(b.path("."));
+    transpile.addArgs(&.{ "tests/dispatch", "gen", b.graph.zig_exe });
     const transpile_step = b.step("transpile", "Transpile tests/dispatch/*.jpp -> gen/*.zig");
     transpile_step.dependOn(&transpile.step);
 
@@ -55,6 +56,12 @@ pub fn build(b: *std.Build) void {
     const mach_tests = b.addTest(.{ .root_module = jpp_mod });
     const test_step = b.step("test", "Machinery tests + language test cases");
     test_step.dependOn(&b.addRunArtifact(mach_tests).step);
+    const syntax_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/syntax.zig"),
+        .target = target,
+        .optimize = optimize,
+    }) });
+    test_step.dependOn(&b.addRunArtifact(syntax_tests).step);
 
     // --- lang-tests: each DIRECT child folder of tests/ is a CASE.
     // jppc finds PROGRAMS inside it (root modules that define main());
@@ -76,6 +83,7 @@ pub fn build(b: *std.Build) void {
         tr.setCwd(b.path("."));
         tr.addArg(src);
         tr.addArg(gen);
+        tr.addArg(b.graph.zig_exe);
         if (expectedError(b, name, "expect.transpile.err")) |needle| {
             tr.expectExitCode(1);
             tr.expectStdErrMatch(needle);

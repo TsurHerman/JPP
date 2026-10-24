@@ -1,0 +1,11 @@
+using Base.Test
+using provider
+
+main() = {
+    value = 99
+    record = (; value = 7, child = (; value = 9))
+    check("custom infix macros receive unevaluated field names", record selectField value, 7)
+    check("custom name operands accept numeric selectors", ((3, 4), (5, 6)) selectField 1 selectField 0, 5)
+    check("custom infix projection chains group left", record selectField child selectField value, 9)
+    check("a literal selector does not replace its caller binding", value, 99)
+}

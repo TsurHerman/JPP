@@ -1,0 +1,25 @@
+using Base.Any
+using Base.Member
+using Base.Syntax
+
+@defineMacro(identity, identitySyntax)
+@defineMacro(chooseFirst, chooseFirstSyntax)
+@defineMacro(callTwice, callTwiceSyntax)
+@defineMacro(describe, describeSyntax)
+@defineMacro(pair, pairSyntax)
+@defineMacro(alwaysTrue, alwaysTrueSyntax)
+@defineMacro(invalidResult, invalidResultSyntax)
+export identity, chooseFirst, callTwice, describe, pair, alwaysTrue, invalidResult
+
+identitySyntax(expression) = expression
+chooseFirstSyntax(first, <:Any) = first
+callTwiceSyntax(expression) = syntaxApply(syntaxCapture(expression, "twice"), expression)
+pairSyntax(first, second) = syntaxPack(first, second)
+alwaysTrueSyntax(<:Any) = syntaxBoolean(true)
+invalidResultSyntax(<:Any) = 7
+
+describeSyntax(expression) = describeKind(syntaxKind(expression), expression)
+describeKind(SyntaxKind.int, <:Any) = syntaxString("integer")
+describeKind(SyntaxKind.name, expression<:Any) = syntaxString(syntaxText(expression))
+describeKind(SyntaxKind.call, <:Any) = syntaxString("call")
+describeKind(::SyntaxKind, <:Any) = syntaxString("other")

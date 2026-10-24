@@ -1,0 +1,30 @@
+# Syntax values belong to the expansion host. These leaves inspect immutable
+# Expr handles or construct new syntax; they never evaluate an operand.
+# capture explicitly requests caller-scope lookup. Definition-site references
+# are not implicit; fresh names are unspellable in ordinary source.
+export SyntaxKind, syntaxKind, syntaxText, syntaxChild, syntaxCount
+export syntaxProject, syntaxApply, syntaxPack, syntaxBlock
+export syntaxInteger, syntaxString, syntaxBoolean, syntaxFreshName, syntaxBind, syntaxCapture
+
+SyntaxKind = zig{ @import("syntax.zig").Kind }
+
+syntaxKind(expr) = zig{ @import("syntax.zig").kind(expr) catch |err| @panic(@errorName(err)) }
+syntaxText(expr)::string = zig{ @import("syntax.zig").text(expr) catch |err| @panic(@errorName(err)) }
+syntaxChild(expr, index::int64) = zig{
+    blk: {
+        if (index < 0) @panic("InvalidSyntaxIndex");
+        break :blk @import("syntax.zig").child(expr, @intCast(index)) catch |err| @panic(@errorName(err));
+    }
+}
+syntaxCount(expr)::int64 = zig{ @intCast(@import("syntax.zig").count(expr) catch |err| @panic(@errorName(err))) }
+
+syntaxProject(receiver, selector) = zig{ @import("syntax.zig").project(receiver, selector) catch |err| @panic(@errorName(err)) }
+syntaxApply(target, args...) = zig{ @import("syntax.zig").apply(target, args) catch |err| @panic(@errorName(err)) }
+syntaxPack(args...) = zig{ @import("syntax.zig").pack(args) catch |err| @panic(@errorName(err)) }
+syntaxBlock(args...) = zig{ @import("syntax.zig").block(args) catch |err| @panic(@errorName(err)) }
+syntaxInteger(value::int64) = zig{ @import("syntax.zig").integer(value) catch |err| @panic(@errorName(err)) }
+syntaxString(value::string) = zig{ @import("syntax.zig").string(value) catch |err| @panic(@errorName(err)) }
+syntaxBoolean(value::bool) = zig{ @import("syntax.zig").boolean(value) catch |err| @panic(@errorName(err)) }
+syntaxFreshName(hint::string) = zig{ @import("syntax.zig").freshName(hint) catch |err| @panic(@errorName(err)) }
+syntaxBind(name, value) = zig{ @import("syntax.zig").bind(name, value) catch |err| @panic(@errorName(err)) }
+syntaxCapture(anchor, text::string) = zig{ @import("syntax.zig").capture(anchor, text) catch |err| @panic(@errorName(err)) }

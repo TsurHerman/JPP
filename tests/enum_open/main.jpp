@@ -1,3 +1,4 @@
+using Base.Member
 Mode = zig{
     enum(u8) { first, _ }
 }

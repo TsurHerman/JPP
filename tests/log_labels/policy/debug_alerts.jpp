@@ -1,3 +1,4 @@
+using Base.Member
 using log.model
 
 export needsAttention

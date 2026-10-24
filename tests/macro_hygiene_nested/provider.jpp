@@ -1,0 +1,12 @@
+using Base.Syntax
+
+@defineMacro(twiceOnce, twiceOnceSyntax)
+export twiceOnce
+
+twiceOnceSyntax(expression) = {
+    temporary = syntaxFreshName("temporary")
+    syntaxBlock(
+        syntaxBind(temporary, expression),
+        syntaxApply(syntaxCapture(expression, "combine"), temporary, temporary)
+    )
+}

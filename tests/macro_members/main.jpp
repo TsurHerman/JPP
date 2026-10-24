@@ -1,0 +1,31 @@
+using bridge
+using Base.Arithmetic
+using Base.Test
+
+Namespace = zig{ struct { pub const answer: i64 = 41; } }
+
+next()::int64 = zig{
+    blk: {
+        const State = struct { var count: i64 = 0; };
+        State.count += 1;
+        break :blk State.count;
+    }
+}
+
+twice(value) = value + value
+receiver() = (; value = next(), nested = (; answer = 9), callback = twice)
+
+main() = {
+    value = 99
+    answer = 100
+    check("reexported dot keeps its selector unevaluated", receiver().value, 1)
+    check("dot evaluates its receiver once", next(), 2)
+    check("dot chains preserve left grouping", receiver().nested.answer, 9)
+    check("a chain evaluates the original receiver once", next(), 4)
+    check("projected callbacks remain call targets", receiver().callback(4), 8)
+    check("a projected call evaluates its receiver once", next(), 6)
+    check("numeric selectors are syntax", ((1, 2), (3, 4)).1.0, 3)
+    check("static module members retain identity", Namespace.answer, 41)
+    check("selector spelling does not consume the local value", value, 99)
+    check("nested selector spelling does not consume the local value", answer, 100)
+}

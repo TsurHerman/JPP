@@ -1,4 +1,5 @@
-# Structural punctuation stays reserved
+# Definition punctuation stays reserved
 
-The ordinary eager binary-word mechanism cannot redefine member projection.
-Quoting `.` does not bypass binary-symbol validation.
+The infix mechanism cannot redefine the structural definition/binding token
+`=`. Quoting it does not bypass binary-symbol validation. Member `.` is now an
+imported macro and is covered separately by the macro member cases.

@@ -1,3 +1,4 @@
+using Base.Member
 using Base.Test
 
 orderType()::type = zig{ std.math.Order }

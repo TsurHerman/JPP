@@ -1,4 +1,5 @@
 # Ordinary tuple utilities. Storage reflection ends at these grounds.
+using Base.Member
 export len, first, tail
 len(xs) = zig{ jpp.tupleLen(@TypeOf(xs)) }
 first(xs) = xs.0

@@ -1,0 +1,4 @@
+@defineMacro(identity, rightSyntax)
+export identity
+
+rightSyntax(expression) = expression

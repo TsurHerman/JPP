@@ -4,7 +4,8 @@ A declarative TextMate grammar for `.jpp` files in VS Code, Cursor, and other
 editors that accept VS Code language extensions. It follows the running syntax
 in `src/jppc.zig`: `#` comments, strings and escapes, numbers, booleans, imports,
 exports, `where`, words/calls, type and predicate annotations, operators,
-`@defineInfix` declarations, projections, packs, and `...` rests/splats. Separate scopes identify method
+`@defineInfix` and `@defineMacro` declarations, `@name(...)` macro calls,
+projections, packs, and `...` rests/splats. Separate scopes identify method
 declarations, signature inputs, module constants, local binding sites, named
 fields, exact member-path patterns (including enum/error cases), guard calls,
 and type versus predicate annotations. Standard scopes work with editor themes;
@@ -29,10 +30,17 @@ comments/characters/multiline strings while the current transpiler's ground
 capture only skips double-quoted strings when counting braces.
 
 Binary declarations color the directive, declared word, numeric precedence and
-`left`/`right`/`none` associativity separately. Custom punctuation words are
-recognized in definitions, exports, calls and expressions. Identifier infix
-uses keep ordinary name coloring: the grammar does not follow imports to decide
-which identifiers have binary syntax or validate declaration conflicts.
+`left`/`right`/`none` associativity separately. The optional fourth argument,
+`expression` or `name`, has its own operand-mode scope. Macro declarations color
+the declared symbol and handler reference; nested `@name(expr...)` calls retain
+ordinary expression coloring for their arguments. Custom punctuation words are
+recognized in definitions, exports, calls and expressions.
+
+Dot syntax is exported by `Base.Member` and included by `using Base`. The grammar
+colors `@defineInfix(., 255, left, name)`, `@defineMacro(., handler)`, `export .`
+and member projections without resolving those imports. Identifier infix uses
+keep ordinary name coloring: the grammar does not decide which names have infix
+or macro definitions, check operand modes, or validate declaration conflicts.
 
 ## Install in VS Code or Cursor
 

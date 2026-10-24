@@ -1,1 +1,2 @@
+using Base.Member
 main() = int64.lt

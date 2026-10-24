@@ -1,3 +1,4 @@
+using Base.Member
 orderType()::type = zig{ std.math.Order }
 
 main() = orderType().missing

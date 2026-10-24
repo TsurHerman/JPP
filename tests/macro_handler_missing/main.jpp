@@ -1,0 +1,2 @@
+@defineMacro(unused, noSuchHandler)
+main() = 0

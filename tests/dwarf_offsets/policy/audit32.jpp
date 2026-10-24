@@ -1,3 +1,4 @@
+using Base.Member
 using Binary.Input
 using fixture
 export readUnsigned

@@ -11,7 +11,7 @@ and rendering tools use Node.js 22+; the installed grammar needs no Node setup.
 ## The pipeline
 
 ```
-tests/*.jpp --(jppc: headers/import syntax -> parse bodies -> ANF -> print)--> gen/*.zig --(zig + src/jpp.zig at comptime)--> native
+tests/*.jpp --(jppc: headers/import syntax -> parse -> staged macros -> ANF -> print)--> gen/*.zig --(zig + src/jpp.zig at comptime)--> native
 ```
 
 Everything through `zig build`:
@@ -26,7 +26,7 @@ Everything through `zig build`:
 | `zig build scope-probe` | dispatched resource scopes with Zig defer (also in probes) |
 
 Raw equivalents (no build system): `zig run src/jppc.zig -- [src_root]
-[out_dir]` (discovers `.jpp` recursively; a program is a root module
+[out_dir] [zig_executable]` (discovers `.jpp` recursively; a program is a root module
 that defines `main`; `Base/` modules join every tree, the tree's own
 shadow them), then `zig run <out_dir>/run.zig`.
 `zig test src/jpp.zig`; `zig test spike/<probe>.zig`.
@@ -53,6 +53,25 @@ Base.Boolean, Base.Comparison and Base.Equality. Import the corresponding leaf
 or `Base` to use its exported infix syntax; there is no global syntax prelude.
 Independent providers and required-word interfaces declare their own syntax.
 See README §4.
+
+Source macros RUN in the ordinary build pipeline.
+`@defineMacro(name, handler)` registers a source handler whose interface follows
+the exported word; `@name(expression, ...)` passes positional syntax operands.
+`jppc` emits temporary Zig host sources and stage JSON in `<out_dir>/.macros/`
+before final normalization. It compiles and runs content-addressed host sources
+under `.zig-cache/jpp-macros/`. The build passes its actual Zig executable as the
+third transpiler argument; direct runs default to `zig` when that argument is
+omitted. Handlers use ordinary dispatch in their declaration module's lexical
+context. Zig remains the only build dependency; generated host and transport
+files are disposable build artifacts.
+
+Import `Base.Member` (also exported by `Base`) for expression member syntax such
+as `record.field` or `tuple.0`. Its source macro constructs a core projection
+using `Base.Syntax`. Dotted import paths and decimal literals are independent
+of that import. See [the macro contract](design/macros.md) and the
+[`macro_transform`](tests/macro_transform/test.md) and
+[`macro_members`](tests/macro_members/test.md) cases for the interface and
+its validated coverage.
 
 For a larger runnable example, read [the checkout case study](tests/checkout/test.md):
 
@@ -207,7 +226,8 @@ pack syntax, and module paths; they do not reach Zig compilation.
 | `RUNNING.md` | this file |
 | `build.zig` | orchestrator (ratified: zig build drives jpp) |
 | `src/jpp.zig` | the machinery: methods-as-data interpreters, dispatch, `<:` order, collapse — executes at COMPTIME inside generated code; machinery tests live inline |
-| `src/jppc.zig` | the transpiler: lexer -> headers/module graph/imported syntax -> body parser -> ANF -> data-literal printer -> driver; body parsing/normalization stay file-local, dispatch stays in jpp.zig |
+| `src/jppc.zig` | the transpiler: lexer -> headers/module graph/imported syntax -> body parser -> staged macro hosts -> ANF -> data-literal printer -> driver; body parsing/normalization stay file-local, dispatch stays in jpp.zig |
+| `src/syntax.zig` | immutable expression storage and validated tree construction for the compiled macro hosts; exposed through Base.Syntax |
 | `src/ast.zig` | the ratified three-layer AST model (Expr/Method/FlatBody); jppc does not consume it yet — acknowledged debt |
 | `tests/` | the language cases: each folder a tree; programs are root modules that define `main` (see `tests/README.md`) |
 | `Base/` | the jpp library namespace — foundation plus explicit Memory, Scope, Reflection, FixedArray, Complex and LinearAlgebra modules; source modules can shadow matching bundled paths. Explicit `using Base.Zig` exposes native namespaces/types/constants; native calls still use `zig{}`. |

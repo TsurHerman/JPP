@@ -1,0 +1,5 @@
+@defineMacro(hidden, hiddenSyntax)
+export publicValue
+
+hiddenSyntax(expression) = expression
+publicValue() = @hidden(7)

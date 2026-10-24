@@ -1,3 +1,4 @@
+using Base.Member
 using model
 using json.traversal
 export emit, openContainer, closeContainer, entries

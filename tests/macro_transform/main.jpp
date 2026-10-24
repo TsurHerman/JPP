@@ -1,0 +1,34 @@
+using Base.Member
+using Base.Arithmetic
+using Base.Test
+using provider
+
+next()::int64 = zig{
+    blk: {
+        const State = struct { var count: i64 = 0; };
+        State.count += 1;
+        break :blk State.count;
+    }
+}
+
+twice(value) = value + value
+
+main() = {
+    check("identity returns its operand syntax", @identity(7), 7)
+    check("unselected syntax is not expanded", @chooseFirst(8, @invalidResult(next())), 8)
+    check("dropping syntax drops its runtime effects", next(), 1)
+    check("a macro can construct an ordinary call", @callTwice(next()), 4)
+    check("constructed calls evaluate an operand once", next(), 3)
+    check("handler dispatch can inspect integer syntax", @describe(4), "integer")
+    value = 17
+    check("handler dispatch sees a name before evaluation", @describe(value), "value")
+    check("handler dispatch sees an unexecuted call", @describe(next()), "call")
+    check("ordinary typed fallback covers remaining syntax kinds", @describe(2.5), "other")
+    check("syntax inspection does not execute a call", next(), 4)
+    pair = @pair(next(), next())
+    check("constructed packs preserve first operand order", pair.0, 5)
+    check("constructed packs preserve second operand order", pair.1, 6)
+    check("Boolean syntax can be constructed", @alwaysTrue(next()), true)
+    check("constructed literals do not evaluate ignored operands", next(), 7)
+    check("inspecting a name leaves its runtime value intact", value, 17)
+}

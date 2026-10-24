@@ -18,7 +18,8 @@
         "source.jpp keyword.control.export.jpp",
         "source.jpp keyword.control.where.jpp",
         "source.jpp keyword.control.syntax.jpp",
-        "source.jpp keyword.control.associativity.jpp"
+        "source.jpp keyword.control.associativity.jpp",
+        "source.jpp keyword.control.operand-mode.jpp"
       ],
       "settings": {
         "foreground": "#C792EA",

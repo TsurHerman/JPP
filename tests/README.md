@@ -99,6 +99,29 @@ helper reexports. `binary_standard_caller` rejects attempts to supply a library'
 syntax through its caller context. Standard binary syntax has no implicit
 global prelude.
 
+Source macros RUN, with all 17 macro cases included in `zig build test`.
+`macro_transform` covers raw operands, source handler dispatch, syntax inspection,
+literal/pack/call construction and dropped runtime effects. `macro_hygiene`
+checks fresh bindings, once-only evaluation and explicit caller capture.
+`macro_hygiene_nested` preserves those guarantees across later expansion rounds.
+`macro_closure_dependencies` retains private aliases and predicates used only
+in callback signatures. `macro_order` exercises ordinary predicate applicability,
+authored order and accumulated dispatch context inside the expansion host.
+`macro_imports` carries registrations through facades, reexports and cycles while
+preserving the handler's declaration context; `macro_private` rejects importing
+a private registration through an exported helper. `macro_members` exercises
+the source-defined `Base.Member` dot macro, named/numeric selectors, receiver
+evaluation, chained projections and projected calls. `macro_member_missing`
+requires an explicit imported member interface. `macro_missing`,
+`macro_conflict`, `macro_result` and `macro_stage_cycle` reject absent or
+conflicting registrations, non-expression results and unfinished handler-stage
+cycles. `macro_handler_missing` rejects a registration lacking a local ordinary
+handler even when unused. `macro_infix` applies name operand mode to an ordinary
+custom infix spelling; `macro_infix_mode_conflict` rejects incompatible imported
+operand modes and `macro_name_right` rejects right association for a single
+literal selector. [The macro contract](../design/macros.md) records the staged host,
+constructor interface and remaining quotation limits.
+
 The declaration and type-value boundary cases are `declaration_names`,
 `type_values`, `type_bindings`, `undeclared_order`, `unused_input`,
 `unused_ground`, `unused_untyped_ground`, `unused_anonymous`, `any`, and

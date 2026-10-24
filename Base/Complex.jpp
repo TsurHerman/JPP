@@ -1,4 +1,5 @@
 # Complex64 has a native representation; its arithmetic is ordinary jpp code.
+using Base.Member
 using Base.Arithmetic
 export Complex64, complex, +, -, *, conjugate, normSquared, zero
 

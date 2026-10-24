@@ -1,0 +1,8 @@
+using Base.Syntax
+@defineInfix(., 255, left, name)
+@defineMacro(., memberSyntax)
+export .
+
+# The receiver is still syntax. This expansion preserves it once and gives
+# projection a literal field/index selector rather than an evaluated variable.
+memberSyntax(receiver, field) = syntaxProject(receiver, field)

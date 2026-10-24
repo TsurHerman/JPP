@@ -5,7 +5,8 @@ using Base.Arithmetic
 using Base.Boolean
 using Base.Comparison
 using Base.Equality
+using Base.Member
 using Base.Function
 using Base.Test
 using Base.Tuple
-export +, -, *, /, div, <, >, <=, >=, &&, ||, ==, isOneOf, Any, Function, <:, len, first, tail, check
+export ., +, -, *, /, div, <, >, <=, >=, &&, ||, ==, isOneOf, Any, Function, <:, len, first, tail, check

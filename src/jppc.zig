@@ -1,18 +1,21 @@
 // jppc.zig — the jpp transpiler: .jpp text -> zig data-literal modules.
 //
-// deliberately DUMB: file-local, context-blind, no type checking. five
-// stages, each a pure function: lex -> parse -> read -> normalize ->
-// print. all semantics (dispatch, contexts, specificity, collapse) live
-// in src/jpp.zig and run at zig comptime inside the GENERATED files.
+// Headers establish lexical syntax before parsing. Source macros execute in
+// compiled expansion hosts before file-local reading/normalization and printing.
+// Parsing and normalization do not resolve runtime calls. Dispatch, contexts,
+// specificity and collapse remain in src/jpp.zig, shared by expansion hosts and
+// the final generated program.
 //
 // v1 surface (scope cuts documented in README):
 //   using NAME (explicit imports, optional same-name folder facades)
 //   export a, b, +
 //   name(params) [:: retty] = expr
 //   expr: literals, idents, calls, { blocks with immutable name = expr binds }, zig{ raw ground },
-//         @defineInfix(name, precedence[, left|right|none]) declares
+//         @defineInfix(name, precedence[, associativity[, operandMode]]) declares
 //         infix spelling for ordinary words; exported syntax follows using.
 //         Base declares its operators alongside their ordinary methods.
+//         @defineMacro(name, handler) registers source syntax transformation;
+//         @name(expr, ...) and registered infix syntax invoke it before ANF.
 //   params: x (bare) | x::typename (exact) | x::T where T (type var)
 //         | x<:Pred (predicate qual; sugar for x::T + gate, T fresh —
 //           `::` takes a TYPE, `<:` takes a PREDICATE, never swapped)
@@ -26,6 +29,7 @@
 //   literals default int64 / float64 (julia-ish)
 
 const std = @import("std");
+const syntax = @import("syntax.zig");
 
 // ---------------------------------------------------------------- tokens
 
@@ -198,6 +202,7 @@ const Node = union(enum) {
     bind_word: struct { name: []const u8, source: SourceIR },
     pack: []Arg,
     project: struct { value: *Node, field: []const u8 },
+    macrocall: struct { definition: MacroKeyword, args: []Arg, source: SourceIR },
     bind: struct { name: []const u8, value: *Node },
     block: []*Node,
 };
@@ -230,10 +235,13 @@ const Def = struct {
 const SourceIR = struct { file: []const u8 = "", line: usize = 0, column: usize = 0, offset: usize = 0 };
 
 const Associativity = enum { left, right, none };
+const RightOperand = enum { expression, name };
+const MacroKeyword = struct { name: []const u8, handler: []const u8, home: []const u8, source: SourceIR };
 const BinaryKeyword = struct {
     name: []const u8,
     precedence: u8,
     associativity: Associativity,
+    rhs: RightOperand = .expression,
     source: SourceIR,
 };
 
@@ -244,7 +252,7 @@ fn findBinary(keywords: []const BinaryKeyword, name: []const u8) ?BinaryKeyword 
 
 fn appendBinary(a: std.mem.Allocator, keywords: *std.ArrayList(BinaryKeyword), keyword: BinaryKeyword) !bool {
     if (findBinary(keywords.items, keyword.name)) |prior| {
-        if (prior.precedence != keyword.precedence or prior.associativity != keyword.associativity) {
+        if (prior.precedence != keyword.precedence or prior.associativity != keyword.associativity or prior.rhs != keyword.rhs) {
             std.debug.print("jppc: conflicting binary keyword '{s}': {s}:{d}:{d} declares {d}, {s}; {s}:{d}:{d} declares {d}, {s}\n", .{
                 keyword.name,        prior.source.file,   prior.source.line,     prior.source.column, prior.precedence,                @tagName(prior.associativity),
                 keyword.source.file, keyword.source.line, keyword.source.column, keyword.precedence,  @tagName(keyword.associativity),
@@ -261,14 +269,30 @@ fn appendBinary(a: std.mem.Allocator, keywords: *std.ArrayList(BinaryKeyword), k
 // that aggregate. Retain each distinct rule until an actual file consumes it.
 fn appendBinaryInterface(a: std.mem.Allocator, keywords: *std.ArrayList(BinaryKeyword), keyword: BinaryKeyword) !bool {
     for (keywords.items) |prior| {
-        if (std.mem.eql(u8, prior.name, keyword.name) and prior.precedence == keyword.precedence and prior.associativity == keyword.associativity)
+        if (std.mem.eql(u8, prior.name, keyword.name) and prior.precedence == keyword.precedence and prior.associativity == keyword.associativity and prior.rhs == keyword.rhs)
             return false;
     }
     try keywords.append(a, keyword);
     return true;
 }
 
+fn findMacro(macros: []const MacroKeyword, name: []const u8) ?MacroKeyword {
+    for (macros) |macro| if (std.mem.eql(u8, macro.name, name)) return macro;
+    return null;
+}
+
+fn appendMacro(a: std.mem.Allocator, macros: *std.ArrayList(MacroKeyword), macro: MacroKeyword, variants: bool) !bool {
+    for (macros.items) |prior| {
+        if (!std.mem.eql(u8, prior.name, macro.name)) continue;
+        if (std.mem.eql(u8, prior.handler, macro.handler) and std.mem.eql(u8, prior.home, macro.home)) return false;
+        if (!variants) return bindingError(error.MacroConflict, macro.name);
+    }
+    try macros.append(a, macro);
+    return true;
+}
+
 fn validBinaryName(name: []const u8) bool {
+    if (std.mem.eql(u8, name, ".")) return true;
     if (name.len == 0 or std.mem.eql(u8, name, "=")) return false;
     for ([_][]const u8{ "using", "export", "where", "do", "bindword", "zig", "true", "false", "_" }) |reserved| {
         if (std.mem.eql(u8, name, reserved)) return false;
@@ -288,6 +312,7 @@ const Mod = struct {
     defs: []Def,
     bindings: []Binding,
     binary_keywords: []const BinaryKeyword = &.{},
+    macros: []const MacroKeyword = &.{},
 };
 
 const Binding = struct { name: []const u8, value: ?*Node, ground: ?[:0]const u8 };
@@ -301,6 +326,7 @@ const Parser = struct {
     source: []const u8 = "",
     path: []const u8 = "",
     binary_keywords: []const BinaryKeyword = &.{},
+    macros: []const MacroKeyword = &.{},
 
     fn location(p: *Parser, offset: usize) SourceIR {
         var line: usize = 1;
@@ -358,7 +384,7 @@ const Parser = struct {
         _ = try p.expect(.kw_export);
         while (true) {
             const t = p.next();
-            if (t.kind != .ident and t.kind != .op and t.kind != .subtype and t.kind != .eqeq) return error.Parse;
+            if (t.kind != .ident and t.kind != .op and t.kind != .subtype and t.kind != .eqeq and t.kind != .dot) return error.Parse;
             try exports.append(p.a, t.text);
             if (p.peek().kind != .comma) break;
             _ = p.next();
@@ -372,7 +398,7 @@ const Parser = struct {
         _ = try p.expect(.lparen);
         p.skipNlOnlyNewlinesBeforeBody();
         const name = p.next();
-        if ((name.kind != .ident and name.kind != .op and name.kind != .eqeq and name.kind != .str) or !validBinaryName(name.text))
+        if ((name.kind != .ident and name.kind != .op and name.kind != .eqeq and name.kind != .str and name.kind != .dot) or !validBinaryName(name.text))
             return bindingError(error.InvalidBinaryKeyword, name.text);
         _ = try p.expect(.comma);
         p.skipNlOnlyNewlinesBeforeBody();
@@ -390,26 +416,56 @@ const Parser = struct {
                 return bindingError(error.BinaryKeywordAssociativity, "expected left, right, or none");
         }
         p.skipNlOnlyNewlinesBeforeBody();
+        var rhs: RightOperand = .expression;
+        if (p.peek().kind == .comma) {
+            _ = p.next();
+            p.skipNlOnlyNewlinesBeforeBody();
+            const mode = p.next();
+            rhs = std.meta.stringToEnum(RightOperand, mode.text) orelse return bindingError(error.BinaryKeywordOperand, mode.text);
+        }
         _ = try p.expect(.rparen);
+        if (rhs == .name and associativity == .right)
+            return bindingError(error.BinaryKeywordAssociativity, "name operands require left or none associativity");
         if (p.peek().kind != .nl and p.peek().kind != .semi and p.peek().kind != .eof)
             return bindingError(error.Parse, "binary declaration must end at a newline or semicolon");
-        return .{ .name = name.text, .precedence = precedence, .associativity = associativity, .source = p.location(directive.pos) };
+        return .{ .name = name.text, .precedence = precedence, .associativity = associativity, .rhs = rhs, .source = p.location(directive.pos) };
     }
 
     // Scan interfaces before parsing expressions. Grounds and strings are opaque
     // tokens; nesting keeps bodies out of the module interface. No calls run.
+    fn parseMacroDeclaration(p: *Parser, home: []const u8) !MacroKeyword {
+        const directive = try p.expect(.directive);
+        _ = try p.expect(.lparen);
+        const name = p.next();
+        if (!validBinaryName(name.text)) return bindingError(error.InvalidMacroName, name.text);
+        _ = try p.expect(.comma);
+        const handler = try p.expect(.ident);
+        _ = try p.expect(.rparen);
+        if (p.peek().kind != .nl and p.peek().kind != .semi and p.peek().kind != .eof) return error.Parse;
+        return .{ .name = name.text, .handler = handler.text, .home = home, .source = p.location(directive.pos) };
+    }
+
     fn parseInterface(p: *Parser, name: []const u8) !Mod {
         var usings: std.ArrayList([]const u8) = .empty;
         var exports: std.ArrayList([]const u8) = .empty;
         var keywords: std.ArrayList(BinaryKeyword) = .empty;
+        var macros: std.ArrayList(MacroKeyword) = .empty;
         var depth: usize = 0;
         var header = true;
         while (p.peek().kind != .eof) {
             switch (p.peek().kind) {
                 .directive => {
+                    if (!std.mem.eql(u8, p.peek().text, "@defineInfix") and !std.mem.eql(u8, p.peek().text, "@defineMacro")) {
+                        if (!header) {
+                            _ = p.next();
+                            continue;
+                        }
+                    }
                     if (depth != 0 or !header)
                         return bindingError(error.BinaryKeywordDeclarationScope, "declare binary keywords in the module header, before methods or constants");
-                    _ = try appendBinary(p.a, &keywords, try p.parseBinaryDeclaration());
+                    if (std.mem.eql(u8, p.peek().text, "@defineMacro")) {
+                        _ = try appendMacro(p.a, &macros, try p.parseMacroDeclaration(name), false);
+                    } else _ = try appendBinary(p.a, &keywords, try p.parseBinaryDeclaration());
                 },
                 .kw_using => if (depth == 0) {
                     try usings.append(p.a, try p.parseUsing());
@@ -436,7 +492,7 @@ const Parser = struct {
                 },
             }
         }
-        return .{ .name = name, .usings = usings.items, .exports = exports.items, .defs = &.{}, .bindings = &.{}, .binary_keywords = keywords.items };
+        return .{ .name = name, .usings = usings.items, .exports = exports.items, .defs = &.{}, .bindings = &.{}, .binary_keywords = keywords.items, .macros = macros.items };
     }
 
     fn parseModule(p: *Parser, name: []const u8) !Mod {
@@ -450,7 +506,9 @@ const Parser = struct {
                 .kw_using => try usings.append(p.a, try p.parseUsing()),
                 .kw_export => try p.parseExports(&exports),
                 .directive => {
-                    _ = try p.parseBinaryDeclaration();
+                    if (std.mem.eql(u8, p.peek().text, "@defineMacro")) {
+                        _ = try p.parseMacroDeclaration(name);
+                    } else _ = try p.parseBinaryDeclaration();
                 },
                 .ident, .op, .subtype, .eqeq => {
                     if (p.peek().kind == .ident and p.toks[p.i + 1].kind == .eq) {
@@ -625,33 +683,51 @@ const Parser = struct {
         return p.parseBinaryExpr(min_prec, null);
     }
 
+    fn infixNode(p: *Parser, keyword: BinaryKeyword, lhs: *Node, rhs: *Node, source: SourceIR) !*Node {
+        const args = try p.a.alloc(Arg, 2);
+        args[0] = .{ .value = lhs };
+        args[1] = .{ .value = rhs };
+        if (findMacro(p.macros, keyword.name)) |definition| return p.node(.{ .macrocall = .{ .definition = definition, .args = args, .source = source } });
+        if (keyword.rhs == .name and rhs.* == .ident) args[1].value = try p.node(.{ .lit_s = rhs.ident.name });
+        return p.node(.{ .call = .{ .callee = keyword.name, .args = args } });
+    }
+
+    fn parseNameOperand(p: *Parser) !*Node {
+        const t = p.next();
+        return switch (t.kind) {
+            .ident => p.node(.{ .ident = .{ .name = t.text, .source = p.location(t.pos) } }),
+            .int => p.node(.{ .lit_i = try std.fmt.parseInt(i64, t.text, 10) }),
+            else => bindingError(error.InvalidProjection, t.text),
+        };
+    }
+
     fn parseBinaryExpr(p: *Parser, min_prec: u16, parent: ?BinaryKeyword) anyerror!*Node {
         var lhs = try p.parsePostfix();
         var previous: ?BinaryKeyword = null;
-        while (p.peek().kind == .op or p.peek().kind == .eqeq or p.peek().kind == .ident) {
+        while (p.peek().kind == .op or p.peek().kind == .eqeq or p.peek().kind == .ident or p.peek().kind == .dot) {
             const keyword = findBinary(p.binary_keywords, p.peek().text) orelse
                 return bindingError(error.UndeclaredBinaryKeyword, p.peek().text);
             if (keyword.precedence < min_prec) break;
             try checkAssociativity(parent, keyword);
             try checkAssociativity(previous, keyword);
-            _ = p.next();
+            const source = p.location(p.next().pos);
             const next_min: u16 = @as(u16, keyword.precedence) + @intFromBool(keyword.associativity != .right);
-            const rhs = try p.parseBinaryExpr(next_min, keyword);
-            const args = try p.a.alloc(Arg, 2);
-            args[0] = .{ .value = lhs };
-            args[1] = .{ .value = rhs };
-            lhs = try p.node(.{ .call = .{ .callee = keyword.name, .args = args } });
+            const rhs = if (keyword.rhs == .name) try p.parseNameOperand() else try p.parseBinaryExpr(next_min, keyword);
+            lhs = try p.infixNode(keyword, lhs, rhs, source);
+            if (keyword.rhs == .name) lhs = try p.parseSuffix(lhs);
             previous = keyword;
         }
         return lhs;
     }
 
     fn parsePostfix(p: *Parser) anyerror!*Node {
-        var value = try p.parsePrimary();
+        return p.parseSuffix(try p.parsePrimary());
+    }
+
+    fn parseSuffix(p: *Parser, initial: *Node) anyerror!*Node {
+        var value = initial;
         while (true) {
-            if (p.peek().kind == .dot) {
-                value = try p.parseMembers(value);
-            } else if (p.peek().kind == .lparen) {
+            if (p.peek().kind == .lparen) {
                 _ = p.next();
                 const entries = try p.parseEntries();
                 value = try p.node(.{ .apply = .{ .target = value, .args = entries.args } });
@@ -741,14 +817,10 @@ const Parser = struct {
     fn parseMembers(p: *Parser, root: *Node) anyerror!*Node {
         var value = root;
         while (p.peek().kind == .dot) {
-            _ = p.next();
-            const field = p.next();
-            if (field.kind != .ident and field.kind != .int) return bindingError(error.InvalidProjection, field.text);
-            const name = if (field.kind == .int)
-                try std.fmt.allocPrint(p.a, "{d}", .{std.fmt.parseInt(usize, field.text, 10) catch return error.Parse})
-            else
-                field.text;
-            value = try p.node(.{ .project = .{ .value = value, .field = name } });
+            const keyword = findBinary(p.binary_keywords, ".") orelse return bindingError(error.UndeclaredBinaryKeyword, ".");
+            if (keyword.rhs != .name) return bindingError(error.MemberPatternNeedsName, ".");
+            const source = p.location(p.next().pos);
+            value = try p.infixNode(keyword, value, try p.parseNameOperand(), source);
         }
         return value;
     }
@@ -802,6 +874,14 @@ const Parser = struct {
     fn parsePrimary(p: *Parser) anyerror!*Node {
         const t = p.peek();
         switch (t.kind) {
+            .directive => {
+                _ = p.next();
+                const definition = findMacro(p.macros, t.text[1..]) orelse return bindingError(error.UndeclaredMacro, t.text);
+                _ = try p.expect(.lparen);
+                const entries = try p.parseEntries();
+                for (entries.args) |arg| if (arg.label.len != 0 or arg.splat != .none) return error.MacroArguments;
+                return p.node(.{ .macrocall = .{ .definition = definition, .args = entries.args, .source = p.location(t.pos) } });
+            },
             .kw_bindword => {
                 _ = p.next();
                 _ = try p.expect(.lparen);
@@ -1056,6 +1136,7 @@ fn flattenGuards(a: std.mem.Allocator, def: Def) ![]GuardIR {
 
 fn flattenNode(a: std.mem.Allocator, n: *Node, def: Def, ops: *std.ArrayList(OpIR), locals: *std.ArrayList(Local)) anyerror!VR {
     switch (n.*) {
+        .macrocall => return error.UnexpandedMacro,
         .lit_i => |v| return .{ .lit_i = v },
         .lit_f => |v| return .{ .lit_f = v },
         .lit_s => |v| return .{ .lit_s = v },
@@ -1714,6 +1795,53 @@ fn moduleBinarySyntax(a: std.mem.Allocator, graph: *const ModuleGraph, modules: 
     return result;
 }
 
+fn moduleMacroSyntax(a: std.mem.Allocator, graph: *const ModuleGraph, modules: []const Mod, facade_view: []const ?usize) ![][]const MacroKeyword {
+    const public = try a.alloc(std.ArrayList(MacroKeyword), graph.names.len);
+    for (public, 0..) |*keywords, i| {
+        keywords.* = .empty;
+        if (i < modules.len) {
+            for (modules[i].macros) |keyword| {
+                if (hasWord(modules[i].exports, keyword.name)) _ = try appendMacro(a, keywords, keyword, false);
+            }
+        }
+    }
+    var changed = true;
+    while (changed) {
+        changed = false;
+        for (public, 0..) |*keywords, i| {
+            for (0..graph.names.len) |j| {
+                if (i == j) continue;
+                const same_unit = graph.leader[i] == graph.leader[j];
+                if (!same_unit and !graph.edges[i][j]) continue;
+                for (public[j].items) |keyword| {
+                    if (!same_unit) {
+                        if (facade_view[j]) |fi| if (!hasWord(modules[fi].exports, keyword.name)) continue;
+                        if (i < modules.len and !hasWord(modules[i].exports, keyword.name)) continue;
+                    }
+                    changed = (try appendMacro(a, keywords, keyword, true)) or changed;
+                }
+            }
+        }
+    }
+    const result = try a.alloc([]const MacroKeyword, modules.len);
+    for (modules, 0..) |module, i| {
+        var keywords: std.ArrayList(MacroKeyword) = .empty;
+        for (module.macros) |keyword| _ = try appendMacro(a, &keywords, keyword, false);
+        // A cycle's shared public interface is visible to each member, just as
+        // its exported words are, while private syntax was never seeded above.
+        for (public[i].items) |keyword| _ = try appendMacro(a, &keywords, keyword, false);
+        for (0..graph.names.len) |j| {
+            if (!graph.edges[i][j]) continue;
+            for (public[j].items) |keyword| {
+                if (facade_view[j]) |fi| if (!hasWord(modules[fi].exports, keyword.name)) continue;
+                _ = try appendMacro(a, &keywords, keyword, false);
+            }
+        }
+        result[i] = keywords.items;
+    }
+    return result;
+}
+
 fn sortModuleIndices(names: []const []const u8, indices: []usize) void {
     std.mem.sort(usize, indices, names, struct {
         fn lessThan(ns: []const []const u8, left: usize, right: usize) bool {
@@ -1759,6 +1887,688 @@ fn aliasOf(a: std.mem.Allocator, dotted: []const u8) ![]const u8 {
     return out.items;
 }
 
+// Source-authored macros execute through the same dispatcher as ordinary code.
+// The host sees only the reachable, already-expanded implementation closure.
+const MacroSite = struct { node: *Node, module: usize };
+
+fn collectSites(a: std.mem.Allocator, n: *Node, module: usize, sites: *std.ArrayList(MacroSite)) anyerror!void {
+    switch (n.*) {
+        .macrocall => try sites.append(a, .{ .node = n, .module = module }),
+        .call => |c| for (c.args) |arg| try collectSites(a, arg.value, module, sites),
+        .apply => |c| {
+            try collectSites(a, c.target, module, sites);
+            for (c.args) |arg| try collectSites(a, arg.value, module, sites);
+        },
+        .pack => |args| for (args) |arg| try collectSites(a, arg.value, module, sites),
+        .block => |items| for (items) |item| try collectSites(a, item, module, sites),
+        .bind => |b| try collectSites(a, b.value, module, sites),
+        .project => |p| try collectSites(a, p.value, module, sites),
+        .closure => |d| try collectDefSites(a, d.*, module, sites),
+        else => {},
+    }
+}
+
+fn collectDefSites(a: std.mem.Allocator, d: Def, module: usize, sites: *std.ArrayList(MacroSite)) !void {
+    if (d.body) |body| try collectSites(a, body, module, sites);
+    for (d.params) |p| if (p.value) |v| try collectSites(a, v, module, sites);
+    if (d.where_clause) |w| for (w.guards) |g| try collectSites(a, g, module, sites);
+}
+
+const MacroClosure = struct {
+    tree: TreeEmitter,
+    modules: []const Mod,
+    defs: [][]bool,
+    bindings: [][]bool,
+    reachable: [512]bool = @splat(false),
+    ready: bool = true,
+
+    fn init(tree: TreeEmitter, modules: []const Mod, home: usize) !MacroClosure {
+        var result = MacroClosure{ .tree = tree, .modules = modules, .defs = try tree.a.alloc([]bool, modules.len), .bindings = try tree.a.alloc([]bool, modules.len) };
+        for (modules, 0..) |m, i| {
+            result.defs[i] = try tree.a.alloc(bool, m.defs.len);
+            @memset(result.defs[i], false);
+            result.bindings[i] = try tree.a.alloc(bool, m.bindings.len);
+            @memset(result.bindings[i], false);
+        }
+        result.reachable[home] = true;
+        var changed = true;
+        while (changed) {
+            changed = false;
+            for (0..tree.names.len) |i| if (result.reachable[i]) {
+                for (0..tree.names.len) |j| if (tree.graph.edges[i][j] and !result.reachable[j]) {
+                    result.reachable[j] = true;
+                    changed = true;
+                };
+            };
+        }
+        return result;
+    }
+
+    fn need(self: *MacroClosure, home: usize, name: []const u8) anyerror!void {
+        const a = self.tree.a;
+        const local_private = !hasWord(self.modules[home].exports, name) and blk: {
+            for (self.modules[home].defs) |d| if (std.mem.eql(u8, d.name, name)) break :blk true;
+            for (self.modules[home].bindings) |b| if (std.mem.eql(u8, b.name, name)) break :blk true;
+            break :blk false;
+        };
+        for (self.modules, 0..) |m, mi| {
+            if (mi != home and (local_private or !self.reachable[mi] or !hasWord(m.exports, name))) continue;
+            for (m.bindings, 0..) |b, bi| {
+                if (self.bindings[mi][bi] or !std.mem.eql(u8, b.name, name)) continue;
+                self.bindings[mi][bi] = true;
+                if (b.value) |v| try self.node(mi, null, v);
+            }
+            for (m.defs, 0..) |d, di| {
+                if (self.defs[mi][di] or !std.mem.eql(u8, d.name, name)) continue;
+                self.defs[mi][di] = true;
+                for (d.params) |p| {
+                    try self.need(mi, p.name);
+                    if (p.ty) |t| if (!isTVar(d, t)) {
+                        try self.need(mi, t);
+                    };
+                    if (p.pred) |pred| try self.need(mi, pred);
+                    if (p.value) |v| try self.node(mi, null, v);
+                }
+                if (d.ret) |ret| if (!isTVar(d, ret)) {
+                    try self.need(mi, ret);
+                };
+                if (d.where_clause) |w| {
+                    for (w.gates) |g| try self.need(mi, g[1]);
+                    for (w.guards) |g| try self.node(mi, d, g);
+                }
+                if (d.body) |body| try self.node(mi, d, body);
+                // Native leaves can name lexical constants via STATIC. Include
+                // matching declarations, without interpreting their Zig code.
+                if (d.ground) |ground| for (self.modules, 0..) |other, oi| {
+                    if (oi != mi and !self.reachable[oi]) continue;
+                    for (other.bindings) |b| if (groundUses(ground, b.name)) try self.need(mi, b.name);
+                };
+            }
+        }
+        _ = a;
+    }
+
+    fn reference(self: *MacroClosure, home: usize, d: ?Def, name: []const u8) !void {
+        if (d) |def| {
+            for (def.params) |p| if (std.mem.eql(u8, p.name, name)) return;
+            if (isTVar(def, name)) return;
+            if (def.body) |body| if (hasBinding(body, name)) return;
+        }
+        try self.need(home, name);
+    }
+
+    fn node(self: *MacroClosure, home: usize, d: ?Def, n: *Node) anyerror!void {
+        switch (n.*) {
+            .macrocall => self.ready = false,
+            .ident => |v| try self.reference(home, d, v.name),
+            .bind_word => |v| try self.need(home, v.name),
+            .call => |c| {
+                try self.reference(home, d, c.callee);
+                for (c.args) |arg| try self.node(home, d, arg.value);
+            },
+            .apply => |c| {
+                try self.node(home, d, c.target);
+                for (c.args) |arg| try self.node(home, d, arg.value);
+            },
+            .pack => |args| for (args) |arg| try self.node(home, d, arg.value),
+            .block => |items| for (items) |item| try self.node(home, d, item),
+            .bind => |b| try self.node(home, d, b.value),
+            .project => |p| try self.node(home, d, p.value),
+            .closure => |inner| {
+                for (inner.params) |p| {
+                    if (p.ty) |ty| if (!isTVar(inner.*, ty)) {
+                        try self.need(home, ty);
+                    };
+                    if (p.pred) |pred| try self.need(home, pred);
+                    if (p.value) |v| try self.node(home, null, v);
+                }
+                if (inner.where_clause) |w| {
+                    for (w.gates) |g| try self.need(home, g[1]);
+                    for (w.guards) |g| try self.node(home, inner.*, g);
+                }
+                try self.node(home, inner.*, inner.body.?);
+            },
+            else => {},
+        }
+    }
+};
+
+// Transport uses immutable handles. Existing nodes are returned by identity,
+// preserving lexical bindings and callbacks; new nodes are checked on decoding.
+const SyntaxTransport = struct {
+    a: std.mem.Allocator,
+    rows: std.ArrayList(syntax.Row) = .empty,
+    originals: std.ArrayList(*Node) = .empty,
+
+    fn add(self: *SyntaxTransport, n: *Node, fallback: SourceIR) anyerror!usize {
+        for (self.originals.items, 0..) |old, i| if (old == n) {
+            for (self.rows.items, 0..) |row, ri| if (row.original == i) return ri;
+        };
+        const id = self.rows.items.len;
+        const original = self.originals.items.len;
+        try self.originals.append(self.a, n);
+        try self.rows.append(self.a, .{ .kind = .closure, .original = original, .source = sourceToSyntax(fallback) });
+        var row = self.rows.items[id];
+        var children: std.ArrayList(usize) = .empty;
+        var args: ?[]Arg = null;
+        switch (n.*) {
+            .lit_i => |v| {
+                row.kind = .int;
+                row.text = try std.fmt.allocPrint(self.a, "{d}", .{v});
+            },
+            .lit_f => |v| {
+                row.kind = .float;
+                row.text = try std.fmt.allocPrint(self.a, "{d}", .{v});
+            },
+            .lit_s => |v| {
+                row.kind = .string;
+                row.text = try std.zig.string_literal.parseAlloc(self.a, try std.fmt.allocPrint(self.a, "\"{s}\"", .{v}));
+            },
+            .lit_b => |v| {
+                row.kind = .boolean;
+                row.text = if (v) "true" else "false";
+            },
+            .ident => |v| {
+                row.kind = .name;
+                row.text = v.name;
+                row.source = sourceToSyntax(v.source);
+            },
+            .bind_word => |v| {
+                row.kind = .bind_word;
+                row.text = v.name;
+                row.source = sourceToSyntax(v.source);
+            },
+            .call => |c| {
+                row.kind = .call;
+                row.text = c.callee;
+                args = c.args;
+            },
+            .macrocall => |c| {
+                row.kind = .macrocall;
+                row.text = c.definition.name;
+                args = c.args;
+                row.source = sourceToSyntax(c.source);
+            },
+            .apply => |c| {
+                row.kind = .apply;
+                try children.append(self.a, try self.add(c.target, fallback));
+                args = c.args;
+            },
+            .pack => |entries| {
+                row.kind = .pack;
+                args = entries;
+            },
+            .block => |items| {
+                row.kind = .block;
+                for (items) |item| try children.append(self.a, try self.add(item, fallback));
+            },
+            .bind => |b| {
+                row.kind = .bind;
+                const name = try self.a.create(Node);
+                name.* = .{ .ident = .{ .name = b.name, .source = fallback } };
+                try children.append(self.a, try self.add(name, fallback));
+                try children.append(self.a, try self.add(b.value, fallback));
+            },
+            .project => |p| {
+                row.kind = .project;
+                const field = try self.a.create(Node);
+                field.* = .{ .ident = .{ .name = p.field, .source = fallback } };
+                try children.append(self.a, try self.add(p.value, fallback));
+                try children.append(self.a, try self.add(field, fallback));
+            },
+            .closure => {}, // opaque pass-through; never reconstruct a closure from unscoped text
+        }
+        if (args) |entries| {
+            const labels = try self.a.alloc([]const u8, entries.len);
+            const splats = try self.a.alloc(syntax.Splat, entries.len);
+            for (entries, 0..) |arg, i| {
+                try children.append(self.a, try self.add(arg.value, fallback));
+                labels[i] = arg.label;
+                splats[i] = @enumFromInt(@intFromEnum(arg.splat));
+            }
+            row.labels = labels;
+            row.splats = splats;
+        }
+        row.children = children.items;
+        self.rows.items[id] = row;
+        return id;
+    }
+
+    fn decode(self: *SyntaxTransport, rows: []const syntax.Row, id: usize, depth: usize) anyerror!*Node {
+        if (depth > 256 or id >= rows.len) return error.InvalidMacroSyntax;
+        const row = rows[id];
+        if (row.original) |original| {
+            if (original >= self.originals.items.len) return error.InvalidMacroSyntax;
+            // A returned original is a reference, never an editable overlay.
+            return self.originals.items[original];
+        }
+        const node = try self.a.create(Node);
+        const children = try self.a.alloc(*Node, row.children.len);
+        for (row.children, 0..) |child, i| children[i] = try self.decode(rows, child, depth + 1);
+        const source = sourceFromSyntax(row.source);
+        switch (row.kind) {
+            .name => node.* = .{ .ident = .{ .name = row.text, .source = source } },
+            .int => node.* = .{ .lit_i = try std.fmt.parseInt(i64, row.text, 10) },
+            .float => node.* = .{ .lit_f = try std.fmt.parseFloat(f64, row.text) },
+            .string => node.* = .{ .lit_s = try std.fmt.allocPrint(self.a, "{f}", .{std.zig.fmtString(row.text)}) },
+            .boolean => {
+                if (!std.mem.eql(u8, row.text, "true") and !std.mem.eql(u8, row.text, "false")) return error.InvalidMacroSyntax;
+                node.* = .{ .lit_b = std.mem.eql(u8, row.text, "true") };
+            },
+            .project => {
+                if (children.len != 2) return error.InvalidMacroSyntax;
+                const field = switch (children[1].*) {
+                    .ident => |v| v.name,
+                    .lit_i => |v| if (v >= 0) try std.fmt.allocPrint(self.a, "{d}", .{v}) else return error.InvalidProjection,
+                    else => return error.InvalidProjection,
+                };
+                node.* = .{ .project = .{ .value = children[0], .field = field } };
+            },
+            .bind => {
+                if (children.len != 2 or children[0].* != .ident) return error.InvalidMacroSyntax;
+                node.* = .{ .bind = .{ .name = children[0].ident.name, .value = children[1] } };
+            },
+            .block => {
+                if (children.len == 0) return error.InvalidMacroSyntax;
+                node.* = .{ .block = children };
+            },
+            .pack, .apply => {
+                const offset: usize = if (row.kind == .apply) 1 else 0;
+                if (children.len < offset) return error.InvalidMacroSyntax;
+                const args = try self.a.alloc(Arg, children.len - offset);
+                if ((row.labels.len != 0 and row.labels.len != args.len) or (row.splats.len != 0 and row.splats.len != args.len)) return error.InvalidMacroSyntax;
+                for (args, 0..) |*arg, i| arg.* = .{ .value = children[i + offset], .label = if (row.labels.len == 0) "" else row.labels[i], .splat = if (row.splats.len == 0) .none else @enumFromInt(@intFromEnum(row.splats[i])) };
+                node.* = if (row.kind == .apply) .{ .apply = .{ .target = children[0], .args = args } } else .{ .pack = args };
+            },
+            else => return error.InvalidMacroSyntax,
+        }
+        return node;
+    }
+};
+
+fn sourceToSyntax(source: SourceIR) syntax.Source {
+    return .{ .file = source.file, .line = source.line, .column = source.column, .offset = source.offset };
+}
+fn sourceFromSyntax(source: syntax.Source) SourceIR {
+    return .{ .file = source.file, .line = source.line, .column = source.column, .offset = source.offset };
+}
+const MacroRequest = struct { macro: usize, args: []const usize, source: syntax.Source };
+const MacroInput = struct { rows: []const syntax.Row, requests: []const MacroRequest };
+const MacroOutput = struct { rows: []const syntax.Row, results: []const usize };
+
+// Shared content-addressed host sources let unrelated programs reuse the same
+// Base macro executable. Atomic copies permit concurrent language-test builds.
+fn cachedMacroDriver(tree: TreeEmitter, host_dir: []const u8, definitions: []const MacroKeyword) ![]const u8 {
+    const a = tree.a;
+    const io = tree.io;
+    const cwd = std.Io.Dir.cwd();
+    var reachable: [512]bool = @splat(false);
+    for (definitions) |macro| reachable[tree.graph.lookup(macro.home).?] = true;
+    var changed = true;
+    while (changed) {
+        changed = false;
+        for (0..tree.names.len) |i| if (reachable[i]) {
+            for (0..tree.names.len) |j| if ((tree.graph.edges[i][j] or tree.graph.leader[i] == tree.graph.leader[j]) and !reachable[j]) {
+                reachable[j] = true;
+                changed = true;
+            };
+        };
+    }
+    var files: std.ArrayList([]const u8) = .empty;
+    try files.appendSlice(a, &.{ "expand.zig", "jpp.zig", "mixed_vis_fixture.zig", "syntax.zig" });
+    for (tree.names, 0..) |name, i| if (reachable[i]) {
+        try files.append(a, try std.fmt.allocPrint(a, "m_{s}.zig", .{try aliasOf(a, name)}));
+        if (tree.graph.unitName(i)) |unit| try files.append(a, try std.fmt.allocPrint(a, "u_{s}.zig", .{try aliasOf(a, unit)}));
+    };
+    std.mem.sort([]const u8, files.items, {}, struct {
+        fn less(_: void, lhs: []const u8, rhs: []const u8) bool {
+            return std.mem.lessThan(u8, lhs, rhs);
+        }
+    }.less);
+    var hash = std.crypto.hash.sha2.Sha256.init(.{});
+    for (files.items) |file| {
+        const data = try cwd.readFileAlloc(io, try std.fmt.allocPrint(a, "{s}/{s}", .{ host_dir, file }), a, .unlimited);
+        hash.update(file);
+        hash.update(&.{0});
+        hash.update(data);
+        hash.update(&.{0});
+    }
+    const digest = hash.finalResult();
+    const cache_dir = try std.fmt.allocPrint(a, ".zig-cache/jpp-macros/{s}", .{std.fmt.bytesToHex(digest, .lower)});
+    try cwd.createDirPath(io, cache_dir);
+    for (files.items) |file| {
+        const destination = try std.fmt.allocPrint(a, "{s}/{s}", .{ cache_dir, file });
+        // copyFile uses a temporary file and atomic replacement; identical
+        // contents are safe even when two compilers populate the same cache.
+        try cwd.copyFile(try std.fmt.allocPrint(a, "{s}/{s}", .{ host_dir, file }), cwd, destination, io, .{});
+    }
+    return std.fmt.allocPrint(a, "{s}/expand.zig", .{cache_dir});
+}
+
+fn expandMacros(tree: TreeEmitter, modules: []Mod, out_dir: []const u8, zig_exe: []const u8) !void {
+    const a = tree.a;
+    const io = tree.io;
+    const cwd = std.Io.Dir.cwd();
+    const host_dir = try std.fmt.allocPrint(a, "{s}/.macros", .{out_dir});
+    for (0..64) |round| {
+        var sites: std.ArrayList(MacroSite) = .empty;
+        for (modules, 0..) |m, mi| {
+            for (m.defs) |d| try collectDefSites(a, d, mi, &sites);
+            for (m.bindings) |b| if (b.value) |v| try collectSites(a, v, mi, &sites);
+        }
+        if (sites.items.len == 0) return;
+        var definitions: std.ArrayList(MacroKeyword) = .empty;
+        var closures: std.ArrayList(MacroClosure) = .empty;
+        var transport = SyntaxTransport{ .a = a };
+        var requests: std.ArrayList(MacroRequest) = .empty;
+        var selected: std.ArrayList(MacroSite) = .empty;
+        for (sites.items) |site| {
+            const invocation = site.node.macrocall;
+            const macro = invocation.definition;
+            var index: ?usize = null;
+            for (definitions.items, 0..) |old, i| if (std.mem.eql(u8, old.home, macro.home) and std.mem.eql(u8, old.handler, macro.handler) and std.mem.eql(u8, old.name, macro.name)) {
+                index = i;
+                break;
+            };
+            if (index == null) {
+                const home = tree.graph.lookup(macro.home).?;
+                var closure = try MacroClosure.init(tree, modules, home);
+                try closure.need(home, macro.handler);
+                try closure.need(home, "<:");
+                if (!closure.ready) continue;
+                var found = false;
+                for (modules[home].defs, 0..) |d, di| if (closure.defs[home][di] and std.mem.eql(u8, d.name, macro.handler)) {
+                    found = true;
+                };
+                if (!found) return bindingError(error.MacroHandlerMissing, macro.handler);
+                index = definitions.items.len;
+                try definitions.append(a, macro);
+                try closures.append(a, closure);
+            }
+            const args = try a.alloc(usize, invocation.args.len);
+            for (invocation.args, 0..) |arg, i| args[i] = try transport.add(arg.value, invocation.source);
+            try requests.append(a, .{ .macro = index.?, .args = args, .source = sourceToSyntax(invocation.source) });
+            try selected.append(a, site);
+        }
+        if (selected.items.len == 0) return bindingError(error.MacroStageCycle, sites.items[0].node.macrocall.definition.name);
+        const host_modules = try a.dupe(Mod, modules);
+        for (modules, 0..) |m, mi| {
+            var defs: std.ArrayList(Def) = .empty;
+            var bindings: std.ArrayList(Binding) = .empty;
+            for (m.defs, 0..) |d, di| {
+                var needed = false;
+                for (closures.items) |closure| needed = needed or closure.defs[mi][di];
+                if (needed) try defs.append(a, d);
+            }
+            for (m.bindings, 0..) |b, bi| {
+                var needed = false;
+                for (closures.items) |closure| needed = needed or closure.bindings[mi][bi];
+                if (needed) try bindings.append(a, b);
+            }
+            host_modules[mi].defs = defs.items;
+            host_modules[mi].bindings = bindings.items;
+        }
+        try cwd.createDirPath(io, host_dir);
+        for ([_][]const u8{ "jpp.zig", "mixed_vis_fixture.zig", "syntax.zig" }) |file| {
+            const data = try cwd.readFileAlloc(io, try std.fmt.allocPrint(a, "src/{s}", .{file}), a, .unlimited);
+            try cwd.writeFile(io, .{ .sub_path = try std.fmt.allocPrint(a, "{s}/{s}", .{ host_dir, file }), .data = data });
+        }
+        var host_tree = tree;
+        host_tree.quiet = true;
+        try host_tree.emit(host_modules, host_dir);
+        const input_path = try std.fmt.allocPrint(a, "{s}/input.json", .{host_dir});
+        const output_path = try std.fmt.allocPrint(a, "{s}/output-{d}.json", .{ host_dir, round });
+        try cwd.writeFile(io, .{ .sub_path = input_path, .data = try std.json.Stringify.valueAlloc(a, MacroInput{ .rows = transport.rows.items, .requests = requests.items }, .{}) });
+        cwd.deleteFile(io, output_path) catch |err| if (err != error.FileNotFound) return err;
+        var out = Out{ .buf = tree.bigbuf };
+        out.add("const std = @import(\"std\");\nconst jpp = @import(\"jpp.zig\");\nconst syntax = @import(\"syntax.zig\");\n", .{});
+        out.add("const Request = struct {{ macro: usize, args: []const usize, source: syntax.Source }};\nconst Input = struct {{ rows: []const syntax.Row, requests: []const Request }};\n", .{});
+        out.add("pub fn main(init: std.process.Init) !void {{\nconst a = init.arena.allocator();\nconst io = init.io;\nconst cwd = std.Io.Dir.cwd();\nvar args = std.process.Args.Iterator.init(init.minimal.args);\n_ = args.next();\nconst input = try cwd.readFileAlloc(io, args.next().?, a, .unlimited);\nconst output = args.next().?;\nconst data = try std.json.parseFromSlice(Input, a, input, .{{}});\ntry syntax.init(a, data.value.rows);\nsyntax.setGeneration(try std.fmt.parseInt(usize, args.next().?, 10));\nconst results = try a.alloc(usize, data.value.requests.len);\nfor (data.value.requests, 0..) |request, ri| {{\nsyntax.setSite(request.source);\nconst result: syntax.Expr = switch (request.macro) {{\n", .{});
+        for (definitions.items, 0..) |macro, i| {
+            const home = tree.graph.lookup(macro.home).?;
+            const alias = try aliasOf(a, macro.home);
+            // A registered macro has one invocation arity per specialization.
+            // Include an arity arm for every shape in this batch.
+            out.add("{d} => switch (request.args.len) {{\n", .{i});
+            var arities: std.ArrayList(usize) = .empty;
+            for (requests.items) |request| if (request.macro == i) {
+                if (std.mem.indexOfScalar(usize, arities.items, request.args.len) != null) continue;
+                try arities.append(a, request.args.len);
+                out.add("{d} => blk: {{ const result = jpp.call(@import(\"m_{s}.zig\").STATIC, \"{s}\", .{{", .{ request.args.len, alias, try localWord(a, modules[home], macro.handler) });
+                for (0..request.args.len) |ai| out.add("syntax.Expr{{ .id = request.args[{d}] }},", .{ai});
+                out.add("}}); if (@TypeOf(result) != syntax.Expr) @compileError(\"MacroResult: macro must return a syntax expression\"); break :blk result; }},\n", .{});
+            };
+            out.add("else => return error.MacroArguments,\n}},\n", .{});
+        }
+        out.add("else => return error.UnknownMacro,\n}}; results[ri] = result.id;\n}}\ntry cwd.writeFile(io, .{{ .sub_path = output, .data = try std.json.Stringify.valueAlloc(a, .{{ .rows = syntax.allRows(), .results = results }}, .{{}}) }});\n}}\n", .{});
+        const driver = try std.fmt.allocPrint(a, "{s}/expand.zig", .{host_dir});
+        try cwd.writeFile(io, .{ .sub_path = driver, .data = out.text() });
+        std.debug.print("jppc: expanding {d} macro site(s), stage {d}\n", .{ selected.items.len, round + 1 });
+        const cached_driver = try cachedMacroDriver(tree, host_dir, definitions.items);
+        const result = try std.process.run(a, io, .{ .argv = &.{ zig_exe, "run", cached_driver, "--", input_path, output_path, try std.fmt.allocPrint(a, "{d}", .{round}) }, .expand_arg0 = .expand });
+        if (result.stderr.len != 0) std.debug.print("{s}", .{result.stderr});
+        if (result.term != .exited or result.term.exited != 0) {
+            std.debug.print("jppc: MacroExpansionFailed in stage {d}; registered handlers:\n", .{round + 1});
+            for (definitions.items) |macro| std.debug.print("  {s}.{s} ({s}:{d}:{d})\n", .{ macro.home, macro.handler, macro.source.file, macro.source.line, macro.source.column });
+            return error.MacroExpansionFailed;
+        }
+        const output = try cwd.readFileAlloc(io, output_path, a, .limited(64 * 1024 * 1024));
+        const expanded = try std.json.parseFromSlice(MacroOutput, a, output, .{});
+        if (expanded.value.results.len != selected.items.len) return error.InvalidMacroSyntax;
+        try syntax.init(a, expanded.value.rows);
+        defer syntax.deinit();
+        for (selected.items, expanded.value.results) |site, id| {
+            const replacement = try transport.decode(expanded.value.rows, id, 0);
+            if (replacement == site.node) return error.MacroExpansionCycle;
+            site.node.* = replacement.*;
+        }
+    }
+    return error.MacroExpansionCycle;
+}
+
+const TreeEmitter = struct {
+    a: std.mem.Allocator,
+    io: std.Io,
+    mods: []Found,
+    graph: *const ModuleGraph,
+    names: []const []const u8,
+    exports: []std.ArrayList([]const u8),
+    alias_target: []const ?usize,
+    facade_view: []const ?usize,
+    facade_source: []const bool,
+    bigbuf: []u8,
+    quiet: bool = false,
+
+    fn emit(self: TreeEmitter, parsed: []const Mod, out_dir: []const u8) !void {
+        const a = self.a;
+        const io = self.io;
+        const cwd = std.Io.Dir.cwd();
+        const mods = self.mods;
+        const graph = self.graph;
+        const names = self.names;
+        const exports = self.exports;
+        const alias_target = self.alias_target;
+        const facade_view = self.facade_view;
+        const facade_source = self.facade_source;
+        const bigbuf = self.bigbuf;
+        for (mods, 0..) |f, mi| {
+            const mod = parsed[mi];
+            const flats = try a.alloc(?FlatIR, mod.defs.len);
+            for (mod.defs, 0..) |d, i| {
+                flats[i] = if (d.ground == null) flatten(a, d) catch |err| {
+                    std.debug.print("jppc: normalization failed in {s}, method '{s}'\n", .{ f.path, d.name });
+                    return err;
+                } else null;
+            }
+            var out = Out{ .buf = bigbuf };
+            try emitModule(&out, a, mod, flats, graph.unitName(mi), facade_source[mi]);
+            const out_path = try std.fmt.allocPrint(a, "{s}/m_{s}.zig", .{ out_dir, try aliasOf(a, f.name) });
+            try cwd.writeFile(io, .{ .sub_path = out_path, .data = out.text() });
+            if (!self.quiet) std.debug.print("jppc: {s} -> {s} ({d} defs, {d} bytes)\n", .{ f.path, out_path, mod.defs.len, out.len });
+        }
+
+        for (mods.len..names.len) |fi| {
+            const dir = names[fi];
+            var out = Out{ .buf = bigbuf };
+            if (alias_target[fi]) |target| {
+                out.add("// GENERATED folder facade/aggregate alias '{s}'.\nconst target = @import(\"m_{s}.zig\");\n", .{ dir, try aliasOf(a, names[target]) });
+                if (graph.unitName(fi)) |unit| {
+                    if (facade_view[fi] != null) {
+                        out.add("pub const UNIT = target;\n", .{});
+                    } else {
+                        out.add("pub const UNIT = @import(\"u_{s}.zig\");\n", .{try aliasOf(a, unit)});
+                    }
+                    out.add("pub const STATIC = .{{@This(), target}};\n", .{});
+                } else {
+                    out.add("pub const UNIT = target;\npub const STATIC = target.STATIC;\n", .{});
+                }
+                const visible = if (facade_view[fi]) |source| parsed[source].exports else exports[fi].items;
+                out.add("pub const SOURCES = .{{target}};\n", .{});
+                out.add("pub const MODULE_NAME = \"{s}\";\npub const EXPORTED = .{{", .{dir});
+                for (visible) |w| out.add("\"{s}\",", .{w});
+                out.add(" }};\npub const DECLARED = EXPORTED;\n", .{});
+                for (visible) |w| out.add("pub const @\"{s}\" = @field(UNIT, \"{s}\");\n", .{ w, w });
+                const path = try std.fmt.allocPrint(a, "{s}/m_{s}.zig", .{ out_dir, try aliasOf(a, dir) });
+                try cwd.writeFile(io, .{ .sub_path = path, .data = out.text() });
+                continue;
+            }
+            out.add("// GENERATED folder aggregate '{s}'.\nconst jpp = @import(\"jpp.zig\");\n", .{dir});
+            var children: [512]usize = undefined;
+            var nchild: usize = 0;
+            for (0..names.len) |i| if (graph.edges[fi][i]) {
+                children[nchild] = i;
+                nchild += 1;
+            };
+            sortModuleIndices(names, children[0..nchild]);
+            for (children[0..nchild]) |i| {
+                const alias = try aliasOf(a, names[i]);
+                out.add("const m_{s} = @import(\"m_{s}.zig\");\n", .{ alias, alias });
+            }
+            out.add("pub const SOURCES = .{{", .{});
+            for (children[0..nchild]) |i| out.add("m_{s},", .{try aliasOf(a, names[i])});
+            out.add(" }};\nconst this_module = @This();\n", .{});
+            if (graph.unitName(fi)) |unit| {
+                out.add("pub const UNIT = @import(\"u_{s}.zig\");\n", .{try aliasOf(a, unit)});
+                // Reading child.STATIC here would reintroduce the folder cycle.
+                out.add("pub const STATIC = .{{this_module", .{});
+                for (children[0..nchild]) |i| out.add(", m_{s}", .{try aliasOf(a, names[i])});
+                out.add(" }};\n", .{});
+            } else {
+                out.add("pub const STATIC = ", .{});
+                for (children[0..nchild]) |_| out.add("jpp.extendAll(", .{});
+                out.add(".{{this_module}}", .{});
+                for (children[0..nchild]) |i| out.add(", m_{s}.STATIC)", .{try aliasOf(a, names[i])});
+                out.add(";\n", .{});
+            }
+            out.add("pub const MODULE_NAME = \"{s}\";\npub const EXPORTED = .{{", .{dir});
+            for (exports[fi].items) |w| out.add("\"{s}\",", .{w});
+            out.add(" }};\npub const DECLARED = EXPORTED;\n", .{});
+            for (exports[fi].items) |w| {
+                if (graph.unitName(fi) != null) {
+                    out.add("pub const @\"{s}\" = @field(UNIT, \"{s}\");\n", .{ w, w });
+                } else {
+                    out.add("pub const @\"{s}\" = jpp.MergedWord(\"{s}\", .{{", .{ w, w });
+                    for (children[0..nchild]) |i| out.add("m_{s},", .{try aliasOf(a, names[i])});
+                    out.add(" }});\n", .{});
+                }
+            }
+            const path = try std.fmt.allocPrint(a, "{s}/m_{s}.zig", .{ out_dir, try aliasOf(a, dir) });
+            try cwd.writeFile(io, .{ .sub_path = path, .data = out.text() });
+            if (!self.quiet) std.debug.print("jppc: aggregate {s} ({d} children, {d} words)\n", .{ path, nchild, exports[fi].items.len });
+        }
+
+        for (names, 0..) |unit, entry| {
+            if (graph.unitName(entry) == null) continue;
+            const leader = graph.leader[entry];
+            // Folder members contribute their descendant source files, not their
+            // generated UNIT aliases. This prevents circular word initializers.
+            var contributes: [512]bool = @splat(false);
+            var external: [512]bool = @splat(false);
+            for (0..names.len) |i| {
+                if (graph.leader[i] == leader) contributes[i] = true;
+            }
+            var changed = true;
+            while (changed) {
+                changed = false;
+                for (mods.len..names.len) |i| if (contributes[i]) {
+                    for (0..names.len) |j| if (graph.edges[i][j] and !contributes[j]) {
+                        contributes[j] = true;
+                        changed = true;
+                    };
+                };
+            }
+            // Local declarations precede authored imports, including within a
+            // cycle. Traverse breadth-first so direct imports precede deeper ones;
+            // folders retain their deterministic child order. Each entry gets a
+            // view of the same component, without choosing a global winning file.
+            var order: [512]usize = undefined;
+            var norder: usize = 1;
+            order[0] = entry;
+            var seen: [512]bool = @splat(false);
+            seen[entry] = true;
+            var oi: usize = 0;
+            while (oi < norder) : (oi += 1) {
+                const i = order[oi];
+                var next: [512]usize = undefined;
+                var nnext: usize = 0;
+                if (i < mods.len) {
+                    for (parsed[i].usings) |u| {
+                        next[nnext] = graph.lookup(u).?;
+                        nnext += 1;
+                    }
+                } else {
+                    for (0..names.len) |j| if (graph.edges[i][j]) {
+                        next[nnext] = j;
+                        nnext += 1;
+                    };
+                    sortModuleIndices(names, next[0..nnext]);
+                }
+                for (next[0..nnext]) |j| if (contributes[j] and !seen[j]) {
+                    seen[j] = true;
+                    order[norder] = j;
+                    norder += 1;
+                };
+            }
+            var words = try std.ArrayList([]const u8).initCapacity(a, 32);
+            for (exports[leader].items) |w| _ = try appendWord(a, &words, w);
+            for (0..mods.len) |i| if (graph.leader[i] == leader) {
+                for (parsed[i].defs) |d| _ = try appendWord(a, &words, try localWord(a, parsed[i], d.name));
+            };
+            for (0..names.len) |i| {
+                if (graph.leader[i] == leader) {
+                    for (0..names.len) |j| {
+                        if (graph.edges[i][j] and graph.leader[j] != leader) external[j] = true;
+                    }
+                } else if (contributes[i] and i < mods.len) external[i] = true;
+            }
+            var out = Out{ .buf = bigbuf };
+            out.add("// GENERATED cyclic interface entered through '{s}'; local methods lead.\nconst jpp = @import(\"jpp.zig\");\n", .{unit});
+            for (names, 0..) |name, i| if ((i < mods.len and contributes[i]) or external[i]) {
+                const alias = try aliasOf(a, name);
+                out.add("const m_{s} = @import(\"m_{s}.zig\");\n", .{ alias, alias });
+            };
+            out.add("pub const SOURCES = .{{", .{});
+            for (order[0..norder]) |i| if (i < mods.len) out.add("m_{s},", .{try aliasOf(a, names[i])});
+            out.add(" }};\n", .{});
+            out.add("pub const IS_DISPATCH_UNIT = true;\n", .{});
+            out.add("pub const COMPONENT = @import(\"u_{s}.zig\");\n", .{try aliasOf(a, names[leader])});
+            out.add("pub const MODULE_NAME = \"unit:{s}\";\npub const STATIC = .{{@This()", .{unit});
+            for (names, 0..) |name, i| if (external[i]) out.add(",m_{s}", .{try aliasOf(a, name)});
+            out.add(" }};\npub const EXPORTED = .{{", .{});
+            for (exports[leader].items) |w| out.add("\"{s}\",", .{w});
+            out.add(" }};\npub const DECLARED = EXPORTED;\n", .{});
+            for (words.items) |w| {
+                out.add("pub const @\"{s}\" = jpp.UnitWord(\"{s}\", .{{", .{ w, w });
+                for (order[0..norder]) |i| if (i < mods.len) out.add("m_{s},", .{try aliasOf(a, names[i])});
+                out.add(" }});\n", .{});
+            }
+            const path = try std.fmt.allocPrint(a, "{s}/u_{s}.zig", .{ out_dir, try aliasOf(a, unit) });
+            try cwd.writeFile(io, .{ .sub_path = path, .data = out.text() });
+            if (!self.quiet) std.debug.print("jppc: unit {s} ({d} members)\n", .{ path, graph.size[leader] });
+        }
+    }
+};
+
 pub fn main(pinit: std.process.Init) !void {
     const a = pinit.arena.allocator();
     const io = pinit.io;
@@ -1768,12 +2578,13 @@ pub fn main(pinit: std.process.Init) !void {
     _ = argit.next(); // argv0
     const src_root: []const u8 = argit.next() orelse "tests/dispatch";
     const out_dir: []const u8 = argit.next() orelse "gen";
+    const zig_exe: []const u8 = argit.next() orelse "zig";
 
     try cwd.createDirPath(io, out_dir);
 
     // the machinery rides along verbatim (incl. its inline-test fixture —
     // @import paths must resolve even though tests are never analyzed here)
-    for ([_][]const u8{ "jpp.zig", "mixed_vis_fixture.zig" }) |mfile| {
+    for ([_][]const u8{ "jpp.zig", "mixed_vis_fixture.zig", "syntax.zig" }) |mfile| {
         const data = try cwd.readFileAlloc(io, try std.fmt.allocPrint(a, "src/{s}", .{mfile}), a, .unlimited);
         try cwd.writeFile(io, .{
             .sub_path = try std.fmt.allocPrint(a, "{s}/{s}", .{ out_dir, mfile }),
@@ -1965,189 +2776,29 @@ pub fn main(pinit: std.process.Init) !void {
     }
 
     const binary_syntax = try moduleBinarySyntax(a, graph, parsed[0..mods.len], &facade_view);
+    const macro_syntax = try moduleMacroSyntax(a, graph, parsed[0..mods.len], &facade_view);
     for (mods, 0..) |f, mi| {
-        var p = Parser{ .toks = tokenized[mi], .a = a, .source = sources[mi], .path = f.path, .binary_keywords = binary_syntax[mi] };
+        var p = Parser{ .toks = tokenized[mi], .a = a, .source = sources[mi], .path = f.path, .binary_keywords = binary_syntax[mi], .macros = macro_syntax[mi] };
+        const header = parsed[mi];
         parsed[mi] = p.parseModule(f.name) catch |e| {
             std.debug.print("jppc: parse error in {s}\n", .{f.path});
             return e;
         };
+        parsed[mi].binary_keywords = header.binary_keywords;
+        parsed[mi].macros = header.macros;
     }
 
-    for (mods, 0..) |f, mi| {
-        const mod = parsed[mi];
-        const flats = try a.alloc(?FlatIR, mod.defs.len);
-        for (mod.defs, 0..) |d, i| {
-            flats[i] = if (d.ground == null) flatten(a, d) catch |err| {
-                std.debug.print("jppc: normalization failed in {s}, method '{s}'\n", .{ f.path, d.name });
-                return err;
-            } else null;
-        }
-        var out = Out{ .buf = bigbuf };
-        try emitModule(&out, a, mod, flats, graph.unitName(mi), facade_source[mi]);
-        const out_path = try std.fmt.allocPrint(a, "{s}/m_{s}.zig", .{ out_dir, try aliasOf(a, f.name) });
-        try cwd.writeFile(io, .{ .sub_path = out_path, .data = out.text() });
-        std.debug.print("jppc: {s} -> {s} ({d} defs, {d} bytes)\n", .{ f.path, out_path, mod.defs.len, out.len });
-    }
+    for (parsed[0..mods.len]) |module| for (module.macros) |macro| {
+        var found_handler = false;
+        for (module.defs) |d| if (std.mem.eql(u8, d.name, macro.handler)) {
+            found_handler = true;
+        };
+        if (!found_handler) return bindingError(error.MacroHandlerMissing, macro.handler);
+    };
 
-    for (mods.len..names.items.len) |fi| {
-        const dir = names.items[fi];
-        var out = Out{ .buf = bigbuf };
-        if (alias_target[fi]) |target| {
-            out.add("// GENERATED folder facade/aggregate alias '{s}'.\nconst target = @import(\"m_{s}.zig\");\n", .{ dir, try aliasOf(a, names.items[target]) });
-            if (graph.unitName(fi)) |unit| {
-                if (facade_view[fi] != null) {
-                    out.add("pub const UNIT = target;\n", .{});
-                } else {
-                    out.add("pub const UNIT = @import(\"u_{s}.zig\");\n", .{try aliasOf(a, unit)});
-                }
-                out.add("pub const STATIC = .{{@This(), target}};\n", .{});
-            } else {
-                out.add("pub const UNIT = target;\npub const STATIC = target.STATIC;\n", .{});
-            }
-            const visible = if (facade_view[fi]) |source| parsed[source].exports else exports[fi].items;
-            out.add("pub const SOURCES = .{{target}};\n", .{});
-            out.add("pub const MODULE_NAME = \"{s}\";\npub const EXPORTED = .{{", .{dir});
-            for (visible) |w| out.add("\"{s}\",", .{w});
-            out.add(" }};\npub const DECLARED = EXPORTED;\n", .{});
-            for (visible) |w| out.add("pub const @\"{s}\" = @field(UNIT, \"{s}\");\n", .{ w, w });
-            const path = try std.fmt.allocPrint(a, "{s}/m_{s}.zig", .{ out_dir, try aliasOf(a, dir) });
-            try cwd.writeFile(io, .{ .sub_path = path, .data = out.text() });
-            continue;
-        }
-        out.add("// GENERATED folder aggregate '{s}'.\nconst jpp = @import(\"jpp.zig\");\n", .{dir});
-        var children: [512]usize = undefined;
-        var nchild: usize = 0;
-        for (0..names.items.len) |i| if (graph.edges[fi][i]) {
-            children[nchild] = i;
-            nchild += 1;
-        };
-        sortModuleIndices(names.items, children[0..nchild]);
-        for (children[0..nchild]) |i| {
-            const alias = try aliasOf(a, names.items[i]);
-            out.add("const m_{s} = @import(\"m_{s}.zig\");\n", .{ alias, alias });
-        }
-        out.add("pub const SOURCES = .{{", .{});
-        for (children[0..nchild]) |i| out.add("m_{s},", .{try aliasOf(a, names.items[i])});
-        out.add(" }};\nconst this_module = @This();\n", .{});
-        if (graph.unitName(fi)) |unit| {
-            out.add("pub const UNIT = @import(\"u_{s}.zig\");\n", .{try aliasOf(a, unit)});
-            // Reading child.STATIC here would reintroduce the folder cycle.
-            out.add("pub const STATIC = .{{this_module", .{});
-            for (children[0..nchild]) |i| out.add(", m_{s}", .{try aliasOf(a, names.items[i])});
-            out.add(" }};\n", .{});
-        } else {
-            out.add("pub const STATIC = ", .{});
-            for (children[0..nchild]) |_| out.add("jpp.extendAll(", .{});
-            out.add(".{{this_module}}", .{});
-            for (children[0..nchild]) |i| out.add(", m_{s}.STATIC)", .{try aliasOf(a, names.items[i])});
-            out.add(";\n", .{});
-        }
-        out.add("pub const MODULE_NAME = \"{s}\";\npub const EXPORTED = .{{", .{dir});
-        for (exports[fi].items) |w| out.add("\"{s}\",", .{w});
-        out.add(" }};\npub const DECLARED = EXPORTED;\n", .{});
-        for (exports[fi].items) |w| {
-            if (graph.unitName(fi) != null) {
-                out.add("pub const @\"{s}\" = @field(UNIT, \"{s}\");\n", .{ w, w });
-            } else {
-                out.add("pub const @\"{s}\" = jpp.MergedWord(\"{s}\", .{{", .{ w, w });
-                for (children[0..nchild]) |i| out.add("m_{s},", .{try aliasOf(a, names.items[i])});
-                out.add(" }});\n", .{});
-            }
-        }
-        const path = try std.fmt.allocPrint(a, "{s}/m_{s}.zig", .{ out_dir, try aliasOf(a, dir) });
-        try cwd.writeFile(io, .{ .sub_path = path, .data = out.text() });
-        std.debug.print("jppc: aggregate {s} ({d} children, {d} words)\n", .{ path, nchild, exports[fi].items.len });
-    }
-
-    for (names.items, 0..) |unit, entry| {
-        if (graph.unitName(entry) == null) continue;
-        const leader = graph.leader[entry];
-        // Folder members contribute their descendant source files, not their
-        // generated UNIT aliases. This prevents circular word initializers.
-        var contributes: [512]bool = @splat(false);
-        var external: [512]bool = @splat(false);
-        for (0..names.items.len) |i| {
-            if (graph.leader[i] == leader) contributes[i] = true;
-        }
-        changed = true;
-        while (changed) {
-            changed = false;
-            for (mods.len..names.items.len) |i| if (contributes[i]) {
-                for (0..names.items.len) |j| if (graph.edges[i][j] and !contributes[j]) {
-                    contributes[j] = true;
-                    changed = true;
-                };
-            };
-        }
-        // Local declarations precede authored imports, including within a
-        // cycle. Traverse breadth-first so direct imports precede deeper ones;
-        // folders retain their deterministic child order. Each entry gets a
-        // view of the same component, without choosing a global winning file.
-        var order: [512]usize = undefined;
-        var norder: usize = 1;
-        order[0] = entry;
-        var seen: [512]bool = @splat(false);
-        seen[entry] = true;
-        var oi: usize = 0;
-        while (oi < norder) : (oi += 1) {
-            const i = order[oi];
-            var next: [512]usize = undefined;
-            var nnext: usize = 0;
-            if (i < mods.len) {
-                for (parsed[i].usings) |u| {
-                    next[nnext] = graph.lookup(u).?;
-                    nnext += 1;
-                }
-            } else {
-                for (0..names.items.len) |j| if (graph.edges[i][j]) {
-                    next[nnext] = j;
-                    nnext += 1;
-                };
-                sortModuleIndices(names.items, next[0..nnext]);
-            }
-            for (next[0..nnext]) |j| if (contributes[j] and !seen[j]) {
-                seen[j] = true;
-                order[norder] = j;
-                norder += 1;
-            };
-        }
-        var words = try std.ArrayList([]const u8).initCapacity(a, 32);
-        for (exports[leader].items) |w| _ = try appendWord(a, &words, w);
-        for (0..mods.len) |i| if (graph.leader[i] == leader) {
-            for (parsed[i].defs) |d| _ = try appendWord(a, &words, try localWord(a, parsed[i], d.name));
-        };
-        for (0..names.items.len) |i| {
-            if (graph.leader[i] == leader) {
-                for (0..names.items.len) |j| {
-                    if (graph.edges[i][j] and graph.leader[j] != leader) external[j] = true;
-                }
-            } else if (contributes[i] and i < mods.len) external[i] = true;
-        }
-        var out = Out{ .buf = bigbuf };
-        out.add("// GENERATED cyclic interface entered through '{s}'; local methods lead.\nconst jpp = @import(\"jpp.zig\");\n", .{unit});
-        for (names.items, 0..) |name, i| if ((i < mods.len and contributes[i]) or external[i]) {
-            const alias = try aliasOf(a, name);
-            out.add("const m_{s} = @import(\"m_{s}.zig\");\n", .{ alias, alias });
-        };
-        out.add("pub const SOURCES = .{{", .{});
-        for (order[0..norder]) |i| if (i < mods.len) out.add("m_{s},", .{try aliasOf(a, names.items[i])});
-        out.add(" }};\n", .{});
-        out.add("pub const IS_DISPATCH_UNIT = true;\n", .{});
-        out.add("pub const COMPONENT = @import(\"u_{s}.zig\");\n", .{try aliasOf(a, names.items[leader])});
-        out.add("pub const MODULE_NAME = \"unit:{s}\";\npub const STATIC = .{{@This()", .{unit});
-        for (names.items, 0..) |name, i| if (external[i]) out.add(",m_{s}", .{try aliasOf(a, name)});
-        out.add(" }};\npub const EXPORTED = .{{", .{});
-        for (exports[leader].items) |w| out.add("\"{s}\",", .{w});
-        out.add(" }};\npub const DECLARED = EXPORTED;\n", .{});
-        for (words.items) |w| {
-            out.add("pub const @\"{s}\" = jpp.UnitWord(\"{s}\", .{{", .{ w, w });
-            for (order[0..norder]) |i| if (i < mods.len) out.add("m_{s},", .{try aliasOf(a, names.items[i])});
-            out.add(" }});\n", .{});
-        }
-        const path = try std.fmt.allocPrint(a, "{s}/u_{s}.zig", .{ out_dir, try aliasOf(a, unit) });
-        try cwd.writeFile(io, .{ .sub_path = path, .data = out.text() });
-        std.debug.print("jppc: unit {s} ({d} members)\n", .{ path, graph.size[leader] });
-    }
+    const tree = TreeEmitter{ .a = a, .io = io, .mods = mods, .graph = graph, .names = names.items, .exports = exports, .alias_target = &alias_target, .facade_view = &facade_view, .facade_source = &facade_source, .bigbuf = bigbuf };
+    try expandMacros(tree, parsed[0..mods.len], out_dir, zig_exe);
+    try tree.emit(parsed[0..mods.len], out_dir);
 
     // --- run.zig: THE artifact, self-judging ----------------------------------
     // each PROGRAM starts a fresh context at its own STATIC. checks

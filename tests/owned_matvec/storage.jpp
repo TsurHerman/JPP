@@ -1,4 +1,5 @@
 # Trusted boundary: raw storage and scalar checks, without array algorithms.
+using Base.Member
 export Buffer, ArrayError, OutOfMemory, InvalidSize, ShapeMismatch, AliasOverlap
 export allocate, capacity, read, write, sameStorage, sizeProduct, addIndex, mulIndex, assertIndex, tagged, asFloat
 export allocations, destructions, liveBuffers, attempts, failAllocation, finishAllocator

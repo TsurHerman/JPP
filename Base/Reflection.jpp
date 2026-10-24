@@ -1,5 +1,6 @@
 # Reflection receives an explicit callable with its captured context.
 # Selection analysis never executes the callback or checks its result type.
+using Base.Member
 export reflect, analyze, returnType
 export TypeKind, typeKind, typeEquality, successType, errorSet, finiteErrorSet, isError
 export RuntimeType

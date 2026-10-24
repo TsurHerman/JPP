@@ -1,3 +1,4 @@
+using Base.Member
 using Base.Zig
 using ring.b
 export Token, readToken

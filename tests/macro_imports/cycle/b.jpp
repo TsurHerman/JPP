@@ -1,0 +1,4 @@
+using cycle.a
+export throughB
+
+throughB() = @cycleIdentity(22)

@@ -1,3 +1,4 @@
+using Base.Member
 make() = zig{ blk: {
     const Finalize = struct { fn run(_: i64) void {} };
     break :blk jpp.owned(jpp.createManaged(std.heap.page_allocator, @as(i64, 7), Finalize.run) catch unreachable);

@@ -1,0 +1,14 @@
+using Base.Test
+using bridge
+using cycle.b
+export selectedCode
+
+selectedCode() = 99
+
+main() = {
+    check("macro registration follows facades and reexports", @answer(0), 7)
+    check("runtime caller policy remains ordinary dispatch", selectedCode(), 99)
+    check("macro registration follows an imported cycle", @cycleIdentity(20), 20)
+    check("declaring cycle member can expand its macro", throughA(), 21)
+    check("other cycle member can expand imported syntax", throughB(), 22)
+}

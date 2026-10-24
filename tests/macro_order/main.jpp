@@ -1,0 +1,4 @@
+using Base.Test
+using provider
+
+main() = check("macro helper dispatch retains caller order and methods", @ordered(0), 11)

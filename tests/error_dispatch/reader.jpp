@@ -1,3 +1,4 @@
+using Base.Member
 using Base.Zig
 
 export ReadError, ReadResult, readByte, explainRead, explainFailure, roundTrip

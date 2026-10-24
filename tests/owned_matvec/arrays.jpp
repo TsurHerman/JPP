@@ -1,3 +1,4 @@
+using Base.Member
 using Base.Any
 using Base.Arithmetic
 using Base.Comparison

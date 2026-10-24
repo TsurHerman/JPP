@@ -1,0 +1,26 @@
+using Base.Arithmetic
+using Base.Test
+using provider
+
+next()::int64 = zig{
+    blk: {
+        const State = struct { var count: i64 = 0; };
+        State.count += 1;
+        break :blk State.count;
+    }
+}
+
+sum(a, b) = a + b
+combine(a, b) = a * b
+
+main() = {
+    temporary = 100
+    combine = sum
+    first = @twiceOnce(next())
+    second = @twiceOnce(next())
+    check("explicit capture resolves a local callable", first, 2)
+    check("separate expansions receive separate fresh names", second, 4)
+    check("generated bindings evaluate their initializer once", next(), 3)
+    check("fresh names do not replace a caller binding", temporary, 100)
+    check("explicit capture does not replace its callable", combine(3, 4), 7)
+}

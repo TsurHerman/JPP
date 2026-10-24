@@ -1,3 +1,4 @@
+using Base.Member
 using Base.Zig
 
 ReadError = Zig.std.Io.Reader.Error

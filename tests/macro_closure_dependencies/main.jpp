@@ -1,0 +1,7 @@
+using Base.Test
+using provider
+
+main() = {
+    check("macro stages retain private callback signature types", @throughPrivateType(7), 7)
+    check("macro stages retain private callback signature predicates", @throughPrivatePredicate(9), 9)
+}

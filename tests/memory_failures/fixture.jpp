@@ -1,3 +1,4 @@
+using Base.Member
 using Base.Memory
 
 export Handle, Failure, prepare, failingAllocator, mark, make

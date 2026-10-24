@@ -1,0 +1,25 @@
+using Base.Arithmetic
+using Base.Test
+using provider
+
+next()::int64 = zig{
+    blk: {
+        const State = struct { var count: i64 = 0; };
+        State.count += 1;
+        break :blk State.count;
+    }
+}
+
+sum(a, b) = a + b
+
+main() = {
+    temporary = 100
+    combine = sum
+    first = @twiceOnce(@twiceOnce(next()))
+    second = @twiceOnce(@twiceOnce(next()))
+    check("inner and outer expansions have distinct fresh bindings", first, 4)
+    check("later nested expansions retain fresh-name uniqueness", second, 8)
+    check("nested generated bindings evaluate their producer once", next(), 3)
+    check("nested fresh bindings do not capture the caller", temporary, 100)
+    check("nested capture retains the caller callable", combine(3, 4), 7)
+}

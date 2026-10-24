@@ -1,0 +1,7 @@
+using Base.Syntax
+using predicates
+export throughHelper, selectValue
+
+throughHelper(expr) = selectValue(expr)
+selectValue(<:First) = syntaxInteger(90)
+selectValue(<:Second) = syntaxInteger(91)

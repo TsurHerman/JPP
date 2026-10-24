@@ -1,1 +1,2 @@
+using Base.Member
 main() = (; a = 1).b

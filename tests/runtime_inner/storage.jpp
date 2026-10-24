@@ -1,5 +1,6 @@
 # Foreign borrowed-slice adapter. Owners remain in the native input fixture.
 # Only traversal and storage facts are native; the callback owns the algebra.
+using Base.Member
 export length, elementType, foldPairs, ShapeMismatch
 
 ShapeError = zig{ error{ShapeMismatch} }
