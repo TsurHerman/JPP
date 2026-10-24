@@ -1,13 +1,19 @@
 # Base.Memory: owned element storage
 
 Status: RUNS, 2026-10-24. This is the storage foundation
-for source arrays. Bracket syntax, multidimensional shapes and algebra remain
-separate layers.
+for source arrays. Postfix indexing is RATIFIED as an ordinary `[]` call but
+remains unimplemented. Prefix bracket construction, multidimensional shapes and
+algebra remain separate layers.
 
-Validation: `memory_owned`, `memory_failures` and `memory_sums` pass 134 checks;
-five rejection cases preserve element-type, finite-error and scoped-borrow
-boundaries. `zig build test demo probes -j4 --summary all` passes 587/587 build
-steps and 92/92 machinery/probe tests, including all language cases and the demo.
+The regression cases cover replacement, returned views, allocation failure,
+partial construction, error-valued elements and scoped-borrow boundaries.
+`memory_policy` additionally checks that caller policies do not replace private
+storage invariants. Full validation uses `zig build test demo probes -j4 --summary all`.
+
+Verified: 630/630 build steps and 96/96 machinery/probe tests, including all
+language cases and the demo. The four positive Memory cases pass 166 checks;
+bounded folding and source finalizers each add 23 checks, with rejection cases
+for invalid types, escaping captures and ambiguous error layers.
 
 The interface is explicitly imported with `using Base.Memory`. `Buffer` is an
 ordinary predicate identifying the library's native buffer/view representation.
@@ -47,6 +53,12 @@ invalid view returns `InvalidRange`. Empty views at the end of a buffer are vali
 Nested views address their parent's visible range. Representation metadata is
 not a public construction API, and native operations validate it before access.
 
+The ratified indexing surface is `a[i, j]` lowering to `[](a, i, j)`, with
+the receiver and indices evaluated once in written order. `[]` is the ordinary
+word being dispatched; its methods can delegate to this storage interface.
+Neither parser support nor those methods exist yet. This does not settle prefix
+array literals, empty-literal element types or indexed assignment.
+
 Construction returns finite errors for `OutOfMemory`, `InvalidSize`, or an
 initializer failure. An initializer returning exactly T supplies data, including
 when T is itself an error-valued type. Otherwise a finite `E!T` initializer is
@@ -59,6 +71,11 @@ performs no scalar conversion. Constructor inputs use a fixed explicit element
 type; pure-error callbacks without a matching element type and open failure
 sets are rejected.
 
+A refined error name that could belong to more than one nested error layer is
+rejected on replacement: its original layer is no longer known after dispatch.
+Fully typed constructor data retains that layer. Preserving layer provenance
+through arbitrary nested-error dispatch remains unbuilt.
+
 ## Owning elements, not just bytes
 
 The managed runtime follows inline fields but does not traverse slice pointees.
@@ -66,7 +83,8 @@ Consequently `Managed([]T)` alone cannot own a dynamic collection of managed T.
 This library deliberately supplies that missing element lifecycle:
 
 1. Allocate raw slots, with an initialized prefix initially empty.
-2. Move each owned callback result into the next slot and extend the prefix.
+2. Retain each successful callback result in the next slot and extend the prefix;
+   ordinary source cleanup releases the callback's temporary reference.
 3. On failure, release initialized elements in reverse order and free the slots.
    No later callback runs and no partially initialized buffer escapes.
 4. Publish a shared owner only after construction succeeds. Failure to allocate
@@ -80,11 +98,44 @@ safe. Reading retains a copy, so it can outlive a later replacement or destructi
 of the buffer. A view retains the complete backing allocation, including elements
 outside its visible range; it is not a separately allocated slice of elements.
 
+## Source policy and backend leaves
+
+Construction, publication, rollback, destruction order, initializer-result
+classification and range decisions are jpp methods. Their successful/error and
+true/false cases use ordinary dispatch. There is no native Memory algorithm.
+The Zig surface supplies individual type facts, representation constructors,
+allocation/free, scalar operations and checked slot access. Owned slot exchange
+retains the replacement, installs it and transfers the previous value back to
+source; source cleanup then releases that previous value. Splitting this ownership
+transfer into unrelated borrowed operations would break the ownership contract.
+
+Two reusable machinery operations support the source library:
+
+- `Base.Iteration.tryFoldRange(f, count, initial)` visits ascending indices with
+  bounded traversal stack. Its result contains `state` and `status`. A finite
+  callback failure stops the fold while preserving the last successful state,
+  which Memory uses as its initialized prefix. Memory calls the primitive through
+  a private leaf so an unrelated public fold overload cannot alter slot invariants.
+- `jpp.createManagedWith` retains a source finalizer and its creation context in
+  the ownership header. Memory supplies its source `destroy` word. Later release
+  invokes that saved callable, then drops the payload and finalizer captures.
+
+Initializer facts are queried without executing the callback or allocating.
+The exact-result rule, finite-error rule and runtime-element rule are source
+dispatch decisions over those facts. Native static fact wrappers preserve staging
+so returning a type does not depend on a runtime decision. Private range and
+integer helpers protect storage invariants; `defaultAllocator` remains the
+deliberately caller-selected policy.
+
+This separation keeps library policy independent of its backend spelling.
+An LLVM backend would still need to implement these primitives and replace the
+current Zig-hosted compiler machinery; none is claimed here.
+
 ## Boundary of this increment
 
 The storage traversal itself uses bounded stack space; callbacks and nested
-element destruction can have their own recursion. It does not implement matrix
-traversal, reduction or a general iteration surface.
+element destruction can have their own recursion. The generic fold is available
+separately, but matrix traversal and general iteration syntax are not introduced.
 No partially initialized public buffer, resizing, implicit conversion, exclusive
 mutation, cycle collection or concurrent sharing is introduced. Raw pointers
 stored as elements retain their existing nonowning meaning. Shared mutation and

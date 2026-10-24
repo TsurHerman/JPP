@@ -7,9 +7,9 @@ The earlier scoped-matvec experiment remains a resource-scope regression case.
 finalization; `managed_*` rejection cases pin opacity, staging and lease limits.
 The owned matrix workload passes 72 assertions across three caller contexts;
 the isolated value case passes 35. Driver cases also return owned main results.
-Full validation including Base.Memory: `zig build test demo probes -j4 --summary all`
-passes 587/587 build steps and 92/92 machinery/probe tests, plus all language cases
-and the demo.
+Validation includes `zig build test demo probes -j4 --summary all`, all language
+cases and the demo. `managed_finalizers` adds source-defined finalizer context,
+capture ownership and allocation-failure coverage.
 
 ## The discrepancy exposed by the workload
 
@@ -46,6 +46,20 @@ Its metadata and numerical algorithm can therefore be jpp code.
 - Generated program drivers release the result of each `main` before judging
   that program's checks.
 
+For `A = f(a, b)`, evaluating the right-hand side produces the owned value;
+`A` names that value. The binding is an ownership boundary, not a command to
+destroy its contents or to add another reference just for the name. Destruction
+occurs at the last release, so returned views and captured aliases can outlive
+the function that first bound `A`. Current bindings are immutable. Replacing an
+existing binding remains unbuilt; any future replacement must obtain the new
+value before releasing the old one, as element replacement already does.
+
+Binding and materialization are separate concepts. An ordinary operator could
+return a deferred expression owning its operands; binding that expression need
+not compute an array. Deferred arithmetic and any explicit or destination-driven
+materialization protocol remain OPEN. This ownership increment does not make
+`=` an implicit evaluator or introduce assignment dispatch.
+
 Retaining and releasing traverse stored records, tuples, arrays, active tagged
 union alternatives, optional values and successful error-union payloads. Closure
 captures are stored fields and obey the same rule. Raw pointers and slices do
@@ -73,6 +87,15 @@ owns cleanup of raw resources, not another release of those same managed
 children. A payload may retain a contextual disposal callback, so its policy
 comes from allocation rather than the context that happens to drop the last
 alias. Finalization returns nothing.
+
+`createManagedWith(allocator, payload, callback)` provides that source-callable
+finalizer directly. The same header allocation retains both borrowed payload and
+callback; allocation failure retains neither. Its last release invokes the saved
+callback with the borrowed payload, releases inline payload children and callback
+captures, then frees the header. The type remains `Managed(Payload)` independently
+of callback context. Because that hides the capture type, scoped borrows anywhere
+inside a finalizer capture are conservatively rejected, even when this particular
+owner might be released before the scope closes.
 
 Native grounds receive borrowed arguments. Their ordinary return is treated as
 borrowed and retained at the source boundary. `jpp.owned(value)` explicitly
@@ -113,6 +136,9 @@ pointer pointees. See the [storage contract](memory.md).
 Cleanup is at function exit, not inferred last use. Recursive source traversal
 can retain local values across recursive calls and does not yet promise constant
 stack or minimal peak memory. Optimizing those lifetimes must preserve observable
-finalizer behavior or introduce an explicit policy. General iteration, nominal
-source types, unique ownership, exclusive writes and concurrent sharing remain
-separate development steps.
+finalizer behavior or introduce an explicit policy. `Base.Iteration.tryFoldRange`
+now offers bounded iteration with an explicitly owned state and early error
+status. Its callback still obeys ordinary sum refinement; wrapping an error-valued
+state in a record preserves it as data at source call boundaries. General iteration
+syntax, nominal source types, unique ownership, exclusive writes and concurrent
+sharing remain separate development steps.

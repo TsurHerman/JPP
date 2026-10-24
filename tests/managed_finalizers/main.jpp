@@ -1,0 +1,60 @@
+using fixture
+using bridge
+using Base
+
+keep(f) = f
+status(value<:Any) = 0
+status(Failure.OutOfMemory) = 1
+
+produce() = {
+    captured = make(7)
+    resource(30) do value {
+        record(disposalPolicy(value), number(captured))
+    }
+}
+exerciseContext() = consume(produce)
+
+sharedPayload() = {
+    shared = make(41)
+    resource(shared) do payload {
+        record(number(payload), number(shared))
+    }
+}
+inspectShared(value) = {
+    check("payload and finalizer capture share one managed child", live(), 1)
+    check("managed payload remains readable", number(zigPayload(value)), 41)
+}
+inspectShared(failure::Failure) = check("shared-payload resource allocated", false, true)
+zigPayload(value) = zig{ jpp.managedValue(value).* }
+exerciseShared() = inspectShared(sharedPayload())
+
+exerciseFailure() = {
+    captured = make(9)
+    payload = make(8)
+    callback = keep() do value { record(number(value), number(captured)) }
+    prepareFailure()
+    before = finalizations()
+    check("header allocation failure is returned", status(failedResource(callback, payload)), 1)
+    check("the allocator actually rejected allocation", inducedFailure(), true)
+    check("failed creation leaves its payload borrowed", number(payload), 8)
+    check("failed creation leaves its callback capture borrowed", number(captured), 9)
+    check("failed creation does not invoke its finalizer", finalizations(), before)
+    check("failed creation keeps only its original owners", live(), 2)
+}
+
+main() = {
+    exerciseContext()
+    check("finalizer uses its creation context", observedValue(), 130)
+    check("finalizer reads its retained capture", observedCapture(), 7)
+    check("finalizer runs once when the receiver exits", finalizations(), 1)
+    check("finalizer captures release after the finalizer runs", live(), 0)
+    exerciseShared()
+    check("finalizer receives its borrowed managed payload", observedValue(), 41)
+    check("shared finalizer capture survives payload access", observedCapture(), 41)
+    check("shared payload and capture release their child once", live(), 0)
+    check("each successful resource finalizes once", finalizations(), 2)
+    exerciseFailure()
+    check("failed creation retained neither payload nor captures", live(), 0)
+    check("all captured children are destroyed once", created(), freed())
+    check("source finalizers leak no headers or captures", finish(), true)
+}

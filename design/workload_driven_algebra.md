@@ -3,12 +3,14 @@
 Status: RUNS, 2026-10-24. Runtime matvec first drove scoped resources, then
 automatic shared ownership for ordinary `y = A * x`. The owned example keeps
 constructors, views, traversal and multiplication in jpp. General source type
-construction, efficient iteration, exclusive ownership and fusion remain OPEN.
+construction, general iteration syntax, exclusive ownership and fusion remain OPEN.
 `Base.Memory` now adds reusable typed element storage, shared contiguous views
 and partial-construction rollback. The array workload's shape layer remains a
 fixture while a general array interface is developed.
-Validation: `zig build test demo probes -j4 --summary all` passes 587/587 steps
-and 92/92 machinery/probe tests, including every language case and the demo.
+Its lifecycle, error classification and range policy now use source dispatch
+over small backend leaves. Generic bounded folds and captured source finalizers
+support that implementation. Validation runs `zig build test demo probes -j4 --summary all`,
+including every language case and the demo.
 
 The destination is useful tensor computation and quantum simulation. It is a
 source of requirements, not a requirement to finish a simulator before improving
@@ -200,8 +202,9 @@ only the completed prefix is released, in reverse order, and no partial buffer
 is published. Replacement retains the new element before dropping the old one.
 Shared views and owned reads survive the creating function. The library keeps
 each allocation's allocator, while counters and injected failure policies remain
-in tests. Its bounded native initialization loop is a storage primitive, not a
-matrix algorithm or general source iteration feature.
+in tests. Its lifecycle is now source code using a generic bounded fold and a
+captured source finalizer. Native leaves supply representation facts and memory
+operations. Matrix traversal remains a separate source algorithm.
 
 Shape mismatch is checked before result allocation. Allocation errors are finite
 values handled by ordinary methods, including an explicit two-error multiplication
@@ -211,6 +214,12 @@ bounds. Independent expected results, finalizer counts and allocator leak checks
 test both the mathematics and the lifetime rule.
 
 ## Numerical and execution conventions
+
+Postfix indexing is RATIFIED as dispatch: `a[i, j]` calls the ordinary word
+`[](a, i, j)`. It follows ordinary caller context and evaluation order, and adds
+no privileged array operation to the runtime. The parser and library methods
+remain unbuilt. Prefix bracket construction such as `[x, y]` or `[]`, its type
+policy, and indexed assignment remain OPEN.
 
 The fixed-array experiment uses zero-based, row-major indexing. Matrices act on
 column vectors. `contract(a,b)` is bilinear; `inner(a,b)` conjugates its first
@@ -238,8 +247,9 @@ are not dependencies of this implementation.
 | Requirement | Current evidence | Next experiment |
 |---|---|---|
 | Runtime decisions about shapes | Boolean method selection and explicit error results | Multiple dimension checks and structured diagnostics |
-| Runtime-sized input traversal | Borrowed native traversal and annotated source folds | Efficient iteration, including early exit and bounded stack use |
-| Runtime-sized output storage | Base.Memory typed buffers, initialized-prefix rollback and captured allocation policy | General collection API and array syntax |
+| Runtime-sized input traversal | Generic bounded early-stop fold with owned state; source Memory lifecycle | Apply it to array traversal and reductions |
+| Runtime-sized output storage | Base.Memory typed buffers, initialized-prefix rollback and captured allocation policy | General collection API and array construction |
+| Postfix indexing | Ordinary `[]` dispatch is RATIFIED | Implement `a[i...]` call lowering and test caller-selected indexing |
 | Ownership and views | Shared managed backing, source view records and scoped lease rejection | Cycles, lifetime optimization, unique owners and exclusive writes |
 | Source type construction | Complex representation/constructor still use native grounds | Nominal record/type construction without hiding conversion policy |
 | Efficient tensor execution | Eager fixed-array operations are a reference | Measure intermediate storage, then derive a fusion/materialization interface |

@@ -204,8 +204,9 @@ returns a managed vector. View records, constructors, runtime generation,
 transpose, row extraction and contraction live in source. Runtime/empty shapes,
 returned views and closures, shared mutation, output reuse, alias rejection,
 explicit errors and final allocator cleanup exercise the new lifetime model.
-The source loops use annotated recursion; efficient constant-stack iteration
-and a general tensor ABI remain open.
+This workload's source loops still use annotated recursion. The bounded
+`Base.Iteration` primitive below now offers a path to replacing that traversal;
+a general tensor ABI remains open.
 
 `managed_values` isolates automatic shared ownership across aliases, aggregates,
 projections, closures, active sums, native returns and generic array callbacks.
@@ -219,6 +220,19 @@ passing a managed handle as a scoped lease; `managed_scoped_escape` and
 The contract uses single-thread reference counts and shared mutation, with native
 adapters responsible for raw resources and explicit transfer results.
 
+`managed_finalizers` stores source callbacks as finalizers, retaining their
+creation context and managed captures through the last owner's release. It
+checks captured/payload aliases, allocation failure and allocator cleanup.
+`managed_finalizer_borrow` rejects scoped borrows hidden in erased finalizer
+captures; `managed_finalizer_result` requires cleanup to return nothing.
+
+`iteration` exercises explicit `Base.Iteration.tryFoldRange`: bounded traversal,
+ordered indices, empty input, callback contexts, owned state replacement and
+early failure with the last successful state available to source cleanup.
+`iteration_callback_type` and `iteration_callback_anyerror` reject changed
+state types and open failure sets. Ordinary calls acquire no implicit error
+propagation from this library protocol.
+
 `memory_owned` exercises `Base.Memory` with managed, record and closure elements:
 replacement, self-replacement, surviving reads/views, shared mutation and failed
 construction. `memory_failures` forces payload and ownership-header allocation
@@ -227,10 +241,15 @@ buffers. `memory_sums` distinguishes error-valued elements from constructor
 failure and reconstructs dispatched sum branches during replacement. Debug
 allocators and finalizer counts verify storage and owned contents are released.
 `memory_initializer_type`, `memory_initializer_anyerror`, `memory_initializer_error`,
-`memory_write_type` and `memory_scoped_escape` reject invalid callback results,
-unsupported open failures, element conversion and escaped scoped dependencies.
-The library uses explicit typed construction and a bounded-stack initializer;
-array syntax, multidimensional shape and general iteration are separate layers.
+`memory_element_type`, `memory_write_type`, `memory_write_ambiguous_error` and
+`memory_scoped_escape` reject invalid callback results, non-runtime elements,
+unsupported open failures, element conversion, ambiguous nested error layers and
+escaped scoped dependencies. `memory_policy` checks public overrides remain
+usable while private storage bounds, traversal and lifetime invariants hold.
+Construction, rollback and finalization are source algorithms using the generic
+bounded fold; native leaves supply allocation and checked slot operations.
+Postfix `[]` dispatch is ratified but unbuilt; array construction and
+multidimensional shape remain separate layers.
 
 ## Promise catalog and coverage
 
@@ -266,10 +285,11 @@ array syntax, multidimensional shape and general iteration are separate layers.
 | 28 | Reflection is structured evidence from the actual resolver (§5) | `reflection`, `reflection_pack`; native resolver/reflection tests; ordinary ambiguity tests retain strict errors | complete runtime word branch plans, general AST quotation, external inspection protocol |
 | 29 | Named functions/operators are callable in their passing-site context, with stable canonical identity (§6) | `callable_values`, `callable_identity`; native identity-view tests | general callable equality; module-scope callable construction |
 | 30 | Boolean patterns use the ordinary finite-dispatch resolver, preserve runtime forwarding and join branch results (§4) | `bool_dispatch`, `runtime_inner`; Boolean rejection cases; machinery tests | runtime integer intervals and correlated facts; full reflected branch plans |
-| 31 | Numerical algorithms compose through source callbacks with explicit storage adapters | `fixed_array`, `linear_algebra`, `quantum`, `runtime_inner`, `runtime_matvec`, `owned_matvec`; shape/scalar rejection cases | efficient source iteration/type construction and tensor fusion |
+| 31 | Numerical algorithms compose through source callbacks with explicit storage adapters | `fixed_array`, `linear_algebra`, `quantum`, `runtime_inner`, `runtime_matvec`, `owned_matvec`; shape/scalar rejection cases | migrate array traversal to bounded folds, source type construction and tensor fusion |
 | 32 | Scoped resources clean up once and reject current-region borrowed results | `scoped_resource`; `scoped_*` rejection cases; native scope tests | arbitrary native escapes, dynamic affine permissions, panic/cancellation semantics |
 | 33 | Source values automatically retain managed contents and release on ordinary exit (§6) | `managed_values`, `managed_main_result`, `managed_multi_main_result`, `owned_matvec`; `managed_*` rejection cases; native ownership tests | cycles, threads, last-use elision, unique ownership and exclusive mutation |
-| 34 | Typed buffers own stored elements, shared views and partial-construction cleanup (§6) | `memory_owned`, `memory_failures`, `memory_sums`; `memory_*` rejection cases | array syntax/layout, resizing, exclusive access and general iteration |
+| 34 | Typed buffers own stored elements, shared views and partial-construction cleanup (§6) | `memory_owned`, `memory_failures`, `memory_sums`; `memory_*` rejection cases | bracket dispatch surface, array construction/layout, resizing and exclusive access |
+| 35 | Bounded folds retain their last successful state; source finalizers retain their construction context | `iteration`, `managed_finalizers`; `iteration_callback_*`, `managed_finalizer_*` rejection cases | inferred last-use cleanup and general iteration syntax |
 
 `variant_static` preserves known results from static union arms through helpers,
 named calls and rest forwarding. A returned known tag needs only its selected

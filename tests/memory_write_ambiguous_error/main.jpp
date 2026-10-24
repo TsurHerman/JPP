@@ -1,0 +1,13 @@
+using Base.Memory
+
+Inner = zig{ error{Same}!i64 }
+Outer = zig{ error{Same}!jpp.requireType(STATIC, "Inner") }
+innerError(index::int64)::Outer = zig{ blk: {
+    _ = index;
+    const I = jpp.requireType(STATIC, "Inner");
+    const O = jpp.requireType(STATIC, "Outer");
+    break :blk @as(O, @as(I, error.Same));
+} }
+replace(b<:Buffer) = write(b, 0, read(b, 0))
+replace(failure::MemoryError)::nothing = zig{ { _ = failure; } }
+main() = replace(buffer(innerError, Outer, 1))

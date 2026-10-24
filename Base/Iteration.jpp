@@ -1,0 +1,5 @@
+# Explicit early-stop folding. The final state remains available for cleanup
+# after a callback error; ordinary dispatch does not propagate errors implicitly.
+export tryFoldRange
+
+tryFoldRange(f, count::int64, initial) = zig{ jpp.owned(jpp.tryFoldRange(f, count, initial)) }

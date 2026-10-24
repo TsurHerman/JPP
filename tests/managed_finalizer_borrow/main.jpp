@@ -1,0 +1,10 @@
+using Base.Scope
+
+acquire()::int64 = 7
+release(resource)::nothing = zig{ { _ = resource.value; } }
+inspect(resource)::nothing = zig{ { _ = resource.value; } }
+managed(f, value) = zig{ jpp.owned(jpp.createManagedWith(std.heap.page_allocator, value, f)) }
+
+main() = withResource(acquire, release) do borrowed {
+    managed(1) do value::int64 { inspect(borrowed) }
+}

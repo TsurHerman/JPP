@@ -46,6 +46,7 @@ Status of the major features:
 | predicates DEFINED from predicates (joins/meets), so `where` needs no boolean combinators | RUNS (pred_join) |
 | infix operators are ordinary overridable words: `\|\| && == < > + - * /`, precedence loosest-first with equality/comparisons at one level | RUNS (pred_join, value_equality, callable_values); operators can also be passed as values |
 | `@defineBinaryKeyword` declares word syntax with precedence and associativity; exported syntax follows explicit imports | RUNS (binary word cases); each source file has fixed syntax before its bodies are parsed |
+| postfix indexing `a[i, j]` calls the ordinary word `[](a, i, j)` | RATIFIED; parser and library methods unbuilt; prefix bracket construction remains OPEN |
 | explicit Base namespace/facade, recursive folder imports, wildcard siblings, and ordered public import-cycle interfaces | RUNS (base_folder, folder_modules, cycle_imports, cycle_folder, cycle_ambiguity, cycle_facade_ambiguity; facade, privacy and same-module ambiguity negatives) |
 | immutable local bindings name ANF values without repeating calls | RUNS (local_bindings, checkout; binding_* frontend rejection cases) |
 | `do` blocks as callable structs, direct named/operator callbacks, and passing-site dispatch-context capture | RUNS (do_blocks, do_enum, do_types, callable_values, callable_identity; do_* rejection cases) |
@@ -56,7 +57,7 @@ Status of the major features:
 | exact Boolean patterns and demand-driven Boolean dispatch | RUNS (bool_dispatch, runtime_inner; bool_* rejection cases); runtime scalar guards remain OPEN |
 | fixed-array complex algebra and a two-qubit reference calculation | RUNS (fixed_array, linear_algebra, quantum); general tensor storage remains OPEN |
 | runtime-sized matrix-vector multiplication with strided views, scoped allocation and reuse | RUNS (runtime_matvec); retained as a scoped-resource regression |
-| ordinary `y = A * x`, source array/view algorithms, and automatically retained backing storage | RUNS (owned_matvec); general array ABI and efficient iteration remain OPEN |
+| ordinary `y = A * x`, source array/view algorithms, and automatically retained backing storage | RUNS (owned_matvec); general array ABI remains OPEN; this workload still uses recursive traversal |
 | predicate quals in SLOT position: `x<:Integer` ≡ `x::T where Integer(T)`, same rung | RUNS (where_gate, order_refines) |
 | ambiguity-at-the-call error, export gating | RUNS (negative cases: compile must fail) |
 | declarations distinguish defined values, annotated inputs, fresh binders, and anonymous inputs | RUNS (declaration_names, unused_ground; negative: undeclared_order, unused_input, unused_untyped_ground, unused_anonymous) |
@@ -77,7 +78,8 @@ Status of the major features:
 | repeated type binder = identity; `where T == S` = mutual direct relation; all predicate conjuncts participate in dominance | RUNS (type_bindings, where_gate, gate_conjunction; negative: pointwise_gap) |
 | tiering & hot-swap, symbol-name-as-cache-key, sessions | RATIFIED (soprobe touches the dlsym venue) |
 | shared ownership of managed values, including returned views and closure captures | RUNS (managed_values and managed_* cases); single-thread reference counting, lexical cleanup, trusted native adapters |
-| generic owned element storage, checked contiguous views and failure rollback | RUNS (Base.Memory, memory_owned, memory_failures, memory_sums); array syntax and multidimensional representation remain OPEN |
+| generic owned element storage, checked contiguous views and failure rollback | RUNS (Base.Memory, memory_owned, memory_failures, memory_sums); array construction syntax and multidimensional representation remain OPEN |
+| bounded early-stop folding and source-defined captured finalizers | RUNS (Base.Iteration, iteration, managed_finalizers); Memory lifecycle and policy are source methods over small backend leaves |
 | ownership optimization, exclusive mutation, threading, stdlib strategy, tensors, macros, ledger tooling | OPEN (§11) |
 | dispatched resource cleanup and opaque scoped borrows with structural result rejection | RUNS (Base.Scope, scoped_resource and scoped_* rejection cases); exclusive lease contracts remain OPEN |
 | proof-directed mutable views and last-use cleanup insertion | VALIDATED isolated [Lean/native probe](spike/lean_borrows/README.md); caller pooling, non-escape checks and modeled error cleanup; language integration remains OPEN |
@@ -977,6 +979,15 @@ The whole surface reduces to one mechanism:
   local callable values now RUNS. Applying a non-callable value produces a
   diagnostic rather than dispatching to a same-spelled module word. Typed local annotations
   and mutable assignment remain outside this implemented surface.
+- **Indexing is a word (RATIFIED, 2026-10-24; unbuilt).** Postfix
+  `a[i, j]` lowers to the ordinary call `[](a, i, j)`. The word is `[]`
+  itself. Its implementations, applicability and caller-context selection obey
+  ordinary dispatch; indexing does not introduce a privileged array operation
+  in the runtime. The receiver and indices evaluate once in written order,
+  following the normal call/ANF rules. This chooses the meaning of postfix
+  indexing, not prefix array construction such as `[x, y]` or `[]`, nor an
+  indexed-assignment protocol. Those remain OPEN; the active parser does not
+  yet accept bracket syntax.
 - **Callable structs and `do` (RUNS, 2026-10-23).** `F(args) do x, y { body }`
   creates one anonymous callable and inserts it as the first positional input.
   `do { body }` has zero inputs. The receiver's `f(...)` expressions supply the
@@ -1023,6 +1034,12 @@ The whole surface reduces to one mechanism:
   each `main` result. This permits ordinary `y = A * x` and returned views without
   a consumer callback around every allocation.
 
+  In `A = f(a, b)`, the right-hand side produces the owned value and `A` names
+  it. Binding does not itself invoke a destructor or materialize a deferred
+  computation. The last release determines destruction. Mutable rebinding,
+  deferred arithmetic and destination-driven materialization remain OPEN;
+  `=` retains its current immutable-binding meaning.
+
   `jpp.Managed(Payload)` is an authenticated opaque handle to shared storage.
   Copies share contents; the final reference invokes its creation-time finalizer
   and frees its control block. Ownership follows stored aggregates, arrays,
@@ -1037,10 +1054,17 @@ The whole surface reduces to one mechanism:
   them. Normal source code does not balance references manually. Finalizers release
   raw resources; the core then releases inline managed payload children.
 
+  `jpp.createManagedWith` stores a source callable as the finalizer, retaining its
+  captured context and managed values in the same header allocation. It must
+  return nothing. Its erased capture type cannot contain a scoped borrow; that
+  conservative restriction prevents a stable `Managed(Payload)` type from hiding
+  a captured region. Failure to allocate consumes neither payload nor captures.
+
   This increment uses single-thread reference counts, shared mutation and lexical
   cleanup. Cycles are not collected. Allocator lifetimes, raw pointer escapes and
   native ownership bookkeeping remain trusted. Unique owners, exclusive writes,
-  last-use cleanup and constant-stack source iteration remain OPEN.
+  last-use cleanup and general iteration syntax remain OPEN. Explicit
+  `Base.Iteration.tryFoldRange` now supplies bounded traversal with a source callback.
   [Ownership contract and limits](design/managed_values.md).
 - **Owned storage (RUNS, 2026-10-24).** Explicit `using Base.Memory` supplies
   `buffer(T, count) do i { element }`, along with `read`, `write`, `view`, `length`
@@ -1066,12 +1090,23 @@ The whole surface reduces to one mechanism:
   the descriptor and index. Invalid views return `InvalidRange`; invalid read/write
   indices panic. Shared mutation remains observable.
 
+  Refined error names that could belong to multiple nested error layers are
+  rejected on replacement. Fully typed constructor data remains intact; general
+  error-layer provenance through eager dispatch is not yet represented.
+
   `buffer(T, count, allocator) do i { element }` selects an explicit native
   `Allocator`; otherwise an ordinary `defaultAllocator()` call selects the policy,
   with the page allocator as the default. The allocation-time allocator is stored
   with the backing, so later caller policies do not change deallocation. Its context
-  must outlive all views. Initialization uses a bounded-stack native loop; general
-  source iteration, resizing, bracket syntax and array layout are separate work.
+  must outlive all views. Construction, rollback, destruction order, range checks
+  and initializer policy are source methods. Native leaves expose individual
+  type facts, allocation and slot operations. A generic bounded fold returns its
+  last successful state alongside a finite error status, allowing source rollback
+  to use the completed prefix. A captured source finalizer performs final cleanup.
+  Public arithmetic/length/fold overrides do not replace private storage invariants.
+  Resizing and array layout remain separate work. Postfix brackets
+  are ratified ordinary `[]` calls but remain unimplemented; prefix bracket
+  construction remains OPEN.
   [Storage contract](design/memory.md).
 - **Scoped resources (RUNS, 2026-10-24).** Explicit `using Base.Scope`
   supplies `withResource(acquire, release) do resource { body }`. Acquisition is
@@ -1495,7 +1530,8 @@ Boundary contract:
    by opt-in.
 4. **0-based indexing, row-major (C order) tensors** — the NumPy world's
    conventions; zero-copy interop with the ecosystem jpp lands in.
-   Shallow by construction: indexing is an open function; `one_based` /
+   Shallow by construction: `a[i, j]` calls the open word `[](a, i, j)`
+   (RATIFIED, surface unbuilt); `one_based` /
    `fortran_order` are ordinary context imports.
 
 Everything else is Julia, deliberately.

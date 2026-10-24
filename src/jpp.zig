@@ -1126,21 +1126,19 @@ fn containsWord(comptime words: []const []const u8, comptime w: []const u8) bool
     return false;
 }
 
-fn addDependency(comptime words: *[128][]const u8, comptime n: *usize, comptime word: []const u8) void {
-    if (containsWord(words[0..n.*], word)) return;
-    if (n.* == words.len) @compileError("jpp: dependency word limit exceeded.");
-    words[n.*] = word;
-    n.* += 1;
+fn addDependency(comptime words: *[]const []const u8, comptime word: []const u8) void {
+    if (containsWord(words.*, word)) return;
+    words.* = words.* ++ .{word};
 }
 
-fn flatDependencies(comptime flat: Flat, comptime words: *[128][]const u8, comptime n: *usize) void {
+fn flatDependencies(comptime flat: Flat, comptime words: *[]const []const u8) void {
     for (flat.ops) |op| switch (op.kind) {
-        .call, .bind_word => addDependency(words, n, op.callee),
-        .word_value => if (wordValueName(op)) |word| addDependency(words, n, word),
+        .call, .bind_word => addDependency(words, op.callee),
+        .word_value => if (wordValueName(op)) |word| addDependency(words, word),
         .closure => {
             const definition = op.closure orelse @compileError("jpp: missing closure definition.");
-            for (definition.gates) |gate| addDependency(words, n, gate.word);
-            flatDependencies(definition.body, words, n);
+            for (definition.gates) |gate| addDependency(words, gate.word);
+            flatDependencies(definition.body, words);
         },
         // An applied value already owns its creation context.
         .apply, .pack, .project => {},
@@ -1199,17 +1197,13 @@ fn DependencyModules(comptime ctx: anytype) type {
 fn footprint(comptime ctx: anytype, comptime word: []const u8) []const []const u8 {
     comptime {
         @setEvalBranchQuota(1_000_000);
-        var words: [128][]const u8 = undefined;
         // The judge and the order can themselves call ordinary words.
-        var n: usize = 3;
-        words[0] = word;
-        words[1] = "<:";
-        words[2] = "specificity";
+        var words: []const []const u8 = &.{ word, "<:", "specificity" };
         const mods = DependencyModules(ctx).value;
         // Scan each discovered word once. Repeatedly rescanning the entire
         // prefix made ordinary deep module graphs exhaust the comptime quota.
         var wi: usize = 0;
-        while (wi < n) : (wi += 1) {
+        while (wi < words.len) : (wi += 1) {
             const w = words[wi];
             for (mods) |mod| {
                 if (!@hasDecl(mod, w)) continue;
@@ -1219,24 +1213,14 @@ fn footprint(comptime ctx: anytype, comptime word: []const u8) []const []const u
                     // a gate is a dependency edge like any call: the
                     // predicate word must survive context collapse or
                     // matching itself becomes unresolvable.
-                    for (m.gates) |gt| {
-                        if (!containsWord(words[0..n], gt.word)) {
-                            if (n == words.len) @compileError("jpp: dependency word limit exceeded.");
-                            words[n] = gt.word;
-                            n += 1;
-                        }
-                    }
-                    for (m.value_guards) |guard| flatDependencies(guard.body, &words, &n);
+                    for (m.gates) |gt| addDependency(&words, gt.word);
+                    for (m.value_guards) |guard| flatDependencies(guard.body, &words);
                     if (m.body != .ops) continue;
-                    flatDependencies(m.body.ops, &words, &n);
+                    flatDependencies(m.body.ops, &words);
                 }
             }
         }
-        const count = n;
-        var out: [count][]const u8 = undefined;
-        for (0..count) |i| out[i] = words[i];
-        const frozen = out;
-        return &frozen;
+        return words;
     }
 }
 
@@ -2147,6 +2131,83 @@ fn finiteErrors(comptime E: type) []const std.builtin.Type.Error {
         @compileError("jpp: injected switch requires a finite error set; narrow anyerror before dispatch.");
 }
 
+fn finiteErrorSubset(comptime Narrow: type, comptime Wide: type) bool {
+    const narrow = @typeInfo(Narrow).error_set orelse return false;
+    const wide = @typeInfo(Wide).error_set orelse return false;
+    for (narrow) |item| {
+        var found = false;
+        for (wide) |candidate| {
+            if (std.mem.eql(u8, item.name, candidate.name)) {
+                found = true;
+                break;
+            }
+        }
+        if (!found) return false;
+    }
+    return true;
+}
+
+fn errorInjectionPaths(comptime R: type, comptime name: []const u8) usize {
+    return switch (@typeInfo(R)) {
+        .error_set => |errors| blk: {
+            for (errors orelse break :blk 0) |candidate| {
+                if (std.mem.eql(u8, name, candidate.name)) break :blk 1;
+            }
+            break :blk 0;
+        },
+        .error_union => |info| errorInjectionPaths(info.error_set, name) + errorInjectionPaths(info.payload, name),
+        else => 0,
+    };
+}
+
+fn ambiguousErrorInjection(comptime R: type, comptime V: type) bool {
+    if (@typeInfo(V) != .error_set) return false;
+    const errors = @typeInfo(V).error_set orelse return false;
+    inline for (errors) |item| {
+        if (errorInjectionPaths(R, item.name) > 1) return true;
+    }
+    return false;
+}
+
+/// Whether a dispatch-refined value can be put back into its owning sum.
+/// This relation permits exact values, authentic variants and finite error
+/// branches with a unique nesting layer; it deliberately does not perform Zig's
+/// scalar coercions. A refined error cannot recover a discarded nesting layer.
+pub fn canInjectBranch(comptime R: type, comptime V: type) bool {
+    if (R == V or isVariantOf(V, R)) return true;
+    if (ambiguousErrorInjection(R, V)) return false;
+    if (@typeInfo(R) == .error_union) {
+        const info = @typeInfo(R).error_union;
+        if (V == info.payload) return true;
+        if (@typeInfo(V) == .error_set and finiteErrorSubset(V, info.error_set)) return true;
+        if (@typeInfo(V) == .error_union) {
+            const source = @typeInfo(V).error_union;
+            return finiteErrorSubset(source.error_set, info.error_set) and canInjectBranch(info.payload, source.payload);
+        }
+        return canInjectBranch(info.payload, V);
+    }
+    return @typeInfo(R) == .error_set and @typeInfo(V) == .error_set and finiteErrorSubset(V, R);
+}
+
+/// Reassemble one compatible branch without changing ownership. Native
+/// consumers still retain borrowed inputs or transfer owned results normally.
+pub fn injectBranch(comptime R: type, value: anytype) R {
+    const V = @TypeOf(value);
+    if (comptime !canInjectBranch(R, V)) @compileError("jpp: value is not a compatible branch of the requested type.");
+    if (comptime V == R) return value;
+    if (comptime isVariantOf(V, R)) return @unionInit(R, @tagName(V.Tag), value.payload);
+    if (comptime @typeInfo(R) == .error_union) {
+        const info = @typeInfo(R).error_union;
+        if (comptime V == info.payload) return @as(R, value);
+        if (comptime @typeInfo(V) == .error_set and finiteErrorSubset(V, info.error_set)) return value;
+        if (comptime @typeInfo(V) == .error_union) {
+            if (value) |payload| return @as(R, injectBranch(info.payload, payload)) else |err| return err;
+        }
+        return @as(R, injectBranch(info.payload, value));
+    }
+    return value;
+}
+
 fn bridgeResult(comptime R: type, value: anytype) R {
     if (comptime @TypeOf(value) == R) return value;
     if (comptime @typeInfo(R) == .error_union) {
@@ -2437,12 +2498,92 @@ pub fn apply(f: anytype, raw: anytype) ApplyRet(@TypeOf(f), @TypeOf(raw)) {
     return directExec(F.captured_context, F.closure_definition.body, closureBodyValues(f, args));
 }
 
+fn FoldRangeResult(comptime S: type, comptime Errors: type) type {
+    return struct { state: S, status: Errors!void };
+}
+
+fn FoldRangeProtocol(comptime F: type, comptime S: type) type {
+    switch (@typeInfo(S)) {
+        .type, .comptime_int, .comptime_float, .enum_literal, .@"fn", .@"opaque", .noreturn => @compileError("jpp: tryFoldRange requires a runtime state type."),
+        else => {},
+    }
+    const R = ApplyRet(F, std.meta.Tuple(&.{ S, i64 }));
+    const fallible = R != S;
+    const Errors = if (!fallible) error{} else blk: {
+        if (@typeInfo(R) != .error_union or @typeInfo(R).error_union.payload != S)
+            @compileError("jpp: tryFoldRange callback must return the state type or a finite error union containing it.");
+        const E = @typeInfo(R).error_union.error_set;
+        if (@typeInfo(E).error_set == null)
+            @compileError("jpp: tryFoldRange callback requires a finite error set.");
+        break :blk E;
+    };
+    return struct {
+        const may_fail = fallible;
+        const Result = FoldRangeResult(S, Errors);
+    };
+}
+
+pub fn TryFoldRangeResult(comptime F: type, comptime S: type) type {
+    return FoldRangeProtocol(F, S).Result;
+}
+
+/// A bounded-stack left fold over indices [0, count). Arguments are borrowed;
+/// the result owns its last successful state, including after callback failure.
+/// An exact state-typed result is data, even when that type contains errors.
+pub fn tryFoldRange(f: anytype, count: i64, initial: anytype) TryFoldRangeResult(@TypeOf(f), @TypeOf(initial)) {
+    const Protocol = FoldRangeProtocol(@TypeOf(f), @TypeOf(initial));
+    if (count < 0) @panic("jpp: tryFoldRange requires a nonnegative count.");
+    var state = retain(initial);
+    var index: i64 = 0;
+    while (index < count) : (index += 1) {
+        const next = if (comptime Protocol.may_fail)
+            apply(f, .{ state, index }) catch |err| return .{ .state = state, .status = err }
+        else
+            apply(f, .{ state, index });
+        // apply already owns next, including when it aliases the old state.
+        release(state);
+        state = next;
+    }
+    return .{ .state = state, .status = {} };
+}
+
 fn ManagedControl(comptime P: type) type {
     return struct {
         references: usize,
         allocator: std.mem.Allocator,
         payload: P,
+        dispose: *const fn (*@This()) void,
+    };
+}
+
+fn NativeManagedHeader(comptime P: type) type {
+    return struct {
+        control: ManagedControl(P),
         finalizer: *const fn (P) void,
+
+        fn dispose(control: *ManagedControl(P)) void {
+            const self: *@This() = @fieldParentPtr("control", control);
+            const allocator = control.allocator;
+            self.finalizer(control.payload);
+            release(control.payload);
+            allocator.destroy(self);
+        }
+    };
+}
+
+fn CallableManagedHeader(comptime P: type, comptime F: type) type {
+    return struct {
+        control: ManagedControl(P),
+        finalizer: F,
+
+        fn dispose(control: *ManagedControl(P)) void {
+            const self: *@This() = @fieldParentPtr("control", control);
+            const allocator = control.allocator;
+            apply(self.finalizer, .{control.payload});
+            release(control.payload);
+            release(self.finalizer);
+            allocator.destroy(self);
+        }
     };
 }
 
@@ -2476,9 +2617,26 @@ pub fn managedValue(handle: anytype) *ManagedPayload(@TypeOf(handle)) {
 /// payload. Failure consumes nothing. The stable finalizer releases native
 /// resources; managed children are released afterward, before the control.
 pub fn createManaged(allocator: std.mem.Allocator, payload: anytype, finalizer: *const fn (@TypeOf(payload)) void) std.mem.Allocator.Error!Managed(@TypeOf(payload)) {
-    const control = try allocator.create(ManagedControl(@TypeOf(payload)));
-    control.* = .{ .references = 1, .allocator = allocator, .payload = retain(payload), .finalizer = finalizer };
-    return .{ .control = control };
+    const Header = NativeManagedHeader(@TypeOf(payload));
+    const header = try allocator.create(Header);
+    header.* = .{ .control = .{ .references = 1, .allocator = allocator, .payload = retain(payload), .dispose = Header.dispose }, .finalizer = finalizer };
+    return .{ .control = &header.control };
+}
+
+/// Store a callable finalizer with its captured context and values in the same
+/// control allocation. Allocation failure consumes nothing. Its erased capture
+/// type cannot carry scoped borrows; otherwise Managed(P) would hide the region.
+pub fn createManagedWith(allocator: std.mem.Allocator, payload: anytype, finalizer: anytype) std.mem.Allocator.Error!Managed(@TypeOf(payload)) {
+    const P = @TypeOf(payload);
+    const F = @TypeOf(finalizer);
+    if (comptime containsScopedBorrow(F, &.{}))
+        @compileError("jpp: managed finalizer cannot capture a scoped borrow.");
+    if (comptime ApplyRet(F, std.meta.Tuple(&.{P})) != void)
+        @compileError("jpp: managed finalizer must return void.");
+    const Header = CallableManagedHeader(P, F);
+    const header = try allocator.create(Header);
+    header.* = .{ .control = .{ .references = 1, .allocator = allocator, .payload = retain(payload), .dispose = Header.dispose }, .finalizer = retain(finalizer) };
+    return .{ .control = &header.control };
 }
 
 fn Owned(comptime T: type) type {
@@ -2594,10 +2752,7 @@ pub fn release(value: anytype) void {
         std.debug.assert(control.references != 0);
         control.references -= 1;
         if (control.references == 0) {
-            const allocator = control.allocator;
-            control.finalizer(control.payload);
-            release(control.payload);
-            allocator.destroy(control);
+            control.dispose(control);
         }
     } else switch (@typeInfo(T)) {
         .@"struct" => |info| inline for (0..info.fields.len) |reverse| {
@@ -2682,6 +2837,28 @@ fn retainsRegion(comptime T: type, comptime Region: type, comptime seen: []const
         .optional => |info| retainsRegion(info.child, Region, visited),
         .error_union => |info| retainsRegion(info.payload, Region, visited),
         .pointer => |info| retainsRegion(info.child, Region, visited),
+        else => false,
+    };
+}
+
+fn containsScopedBorrow(comptime T: type, comptime seen: []const type) bool {
+    if (isBorrowed(T)) return true;
+    for (seen) |previous| if (T == previous) return false;
+    const visited = seen ++ .{T};
+    return switch (@typeInfo(T)) {
+        .@"struct" => |info| blk: {
+            for (info.fields) |field| if (containsScopedBorrow(field.type, visited)) break :blk true;
+            break :blk false;
+        },
+        .@"union" => |info| blk: {
+            for (info.fields) |field| if (containsScopedBorrow(field.type, visited)) break :blk true;
+            break :blk false;
+        },
+        .array => |info| containsScopedBorrow(info.child, visited),
+        .vector => |info| containsScopedBorrow(info.child, visited),
+        .optional => |info| containsScopedBorrow(info.child, visited),
+        .error_union => |info| containsScopedBorrow(info.payload, visited),
+        .pointer => |info| containsScopedBorrow(info.child, visited),
         else => false,
     };
 }
@@ -4396,6 +4573,44 @@ test "variant and error joins do not depend on arm order" {
     try std.testing.expectError(error.Truncated, bridgeResult(R, @as(Failure!Header, error.Truncated)));
 }
 
+test "exact branch injection reconstructs sums without scalar conversion" {
+    const Packet = union(enum) { header: u8, data: u8 };
+    const Header = Variant(Packet, .header);
+    const Other = union(enum) { header: u8, data: u8 };
+    const Failure = error{Truncated};
+    const Result = Failure!Packet;
+    try std.testing.expect(canInjectBranch(Packet, Header));
+    try std.testing.expect(!canInjectBranch(Packet, Variant(Other, .header)));
+    try std.testing.expect(!canInjectBranch(i64, u8));
+    try std.testing.expect(!canInjectBranch(f64, i64));
+    try std.testing.expect(!canInjectBranch(Result, error{Unrelated}));
+    try std.testing.expect(!canInjectBranch(Result, anyerror));
+    try std.testing.expectEqual(@as(u8, 7), injectBranch(Packet, Header{ .payload = 7 }).header);
+    const branch: Failure!Header = Header{ .payload = 9 };
+    try std.testing.expectEqual(@as(u8, 9), (try injectBranch(Result, branch)).header);
+    try std.testing.expectError(error.Truncated, injectBranch(Result, @as(Failure!Header, error.Truncated)));
+    try std.testing.expectError(error.Truncated, injectBranch(Result, error.Truncated));
+    const Inner = error{BadHeader}!u8;
+    const Outer = error{Disconnected}!Inner;
+    try std.testing.expectError(error.BadHeader, try injectBranch(Outer, @as(Inner, error.BadHeader)));
+    try std.testing.expectError(error.BadHeader, try injectBranch(Outer, error.BadHeader));
+    try std.testing.expectError(error.Disconnected, injectBranch(Outer, error.Disconnected));
+}
+
+test "refined errors cannot choose between overlapping nested error layers" {
+    const Same = error{Same};
+    const Inner = Same!u8;
+    const Outer = Same!Inner;
+    try std.testing.expect(!canInjectBranch(Outer, Same));
+    try std.testing.expect(canInjectBranch(Outer, Outer));
+    const inner_error: Outer = @as(Inner, error.Same);
+    try std.testing.expectError(error.Same, try injectBranch(Outer, inner_error));
+    try std.testing.expectError(error.Same, injectBranch(Outer, @as(Outer, error.Same)));
+    // An intact inner union still supplies its own success/error discriminator.
+    try std.testing.expect(canInjectBranch(Outer, Inner));
+    try std.testing.expectError(error.Same, try injectBranch(Outer, @as(Inner, error.Same)));
+}
+
 test "runtime counters can use a type-only qualifier without inventing their values" {
     const counters = struct {
         pub const integerType = MultiMethod("integerType", &.{
@@ -5038,6 +5253,41 @@ test "managed ownership follows stored aggregates but not borrowed addresses" {
     release(handle);
     release(aggregate);
     try std.testing.expectEqual(@as(usize, 1), finalized);
+}
+
+test "bounded fold treats exact error-valued states as data" {
+    const State = error{Data}!i64;
+    const Step = struct {
+        pub fn Ret(comptime _: type) type {
+            return State;
+        }
+        pub fn run(b: anytype) State {
+            return if (b.index == 1) error.Data else b.index;
+        }
+    };
+    const M = struct {
+        pub const step = MultiMethod("step", &.{.{ .name = "step", .signature = &.{
+            .{ .name = "state", .qual = .{ .pred = isAny } },
+            .{ .name = "index", .qual = .{ .exact = i64 } },
+        }, .body = .{ .ground = Step } }});
+    };
+    const F = BoundWord(.{M}, "step", .{});
+    const middle = tryFoldRange(F{}, 2, @as(State, 0));
+    try middle.status;
+    try std.testing.expectError(error.Data, middle.state);
+    const final = tryFoldRange(F{}, 3, @as(State, 0));
+    try final.status;
+    try std.testing.expectEqual(@as(i64, 2), try final.state);
+    const empty = tryFoldRange(F{}, 0, @as(State, error.Data));
+    try empty.status;
+    try std.testing.expectError(error.Data, empty.state);
+}
+
+test "erased finalizer capture validation follows nested owners and pointers" {
+    const Borrow = Borrowed(struct {}, i64);
+    const Recursive = struct { next: ?*@This(), capture: ?*Managed(Borrow) };
+    try std.testing.expect(comptime containsScopedBorrow(Recursive, &.{}));
+    try std.testing.expect(!comptime containsScopedBorrow(Managed([]i64), &.{}));
 }
 
 test "managed ANF results own captures and aliases and discard locals in reverse order" {

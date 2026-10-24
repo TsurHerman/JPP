@@ -1,0 +1,2 @@
+managed(f, value) = zig{ jpp.owned(jpp.createManagedWith(std.heap.page_allocator, value, f)) }
+main() = managed(1) do value { value }

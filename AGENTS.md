@@ -146,6 +146,9 @@ a feature; preserve the ratified semantics unless the task changes them.
   transfers an existing owned result. Native call/apply results are owned and
   callback adapters must transfer or release them. Finalizers are fixed at creation
   and release raw resources before the core releases inline managed children.
+  Source finalizers retain their captured context and managed captures in the
+  same header allocation; allocation failure consumes neither payload nor captures.
+  Reject scoped borrows in erased finalizer captures and require a nothing result.
   Preserve shared mutation; cycles, concurrent counts, last-use optimization,
   exclusive access and arbitrary native alias safety remain outside this contract.
   See design/managed_values.md; tests/owned_matvec keeps array/view algorithms in
@@ -156,11 +159,21 @@ a feature; preserve the ratified semantics unless the task changes them.
   retain new contents before releasing old contents. Exact initializer result T
   is data; otherwise finite E!T is the explicit fallible-construction protocol.
   Reassemble only compatible dispatched sum branches on replacement, without
-  implicit scalar conversion. Views share the full backing and validate ranges;
+  implicit scalar conversion. Reject refined error names that could target more
+  than one nested error layer; exact typed constructor data preserves its layers.
+  Views share the full backing and validate ranges;
   native read/write validate metadata and bounds. Keep allocation-time allocator
   identity, authenticate buffer types, preserve scoped escape checks through
   stored elements, and leave test counters/failure injection in tests. Generic
   initialized storage is a library adapter, not a compiler array representation.
+  Keep construction, rollback and destruction sequencing in jpp. Native leaves
+  provide allocation, checked slot operations and representation/type facts;
+  reusable bounded iteration and captured finalizers belong to generic machinery.
+  Postfix indexing is ratified as ordinary `[](receiver, indices...)` dispatch,
+  with once-only evaluation in written order; its syntax is not yet implemented.
+  Generic tryFoldRange owns its last successful state, returns failure status
+  separately, and acquires each next state before releasing the previous one.
+  Keep bounded traversal stack and ordinary callback dispatch/refinement rules.
 - Local `name = expression` bindings are immutable aliases of ANF values.
   Preserve evaluation once and in source order, type identity, and the
   method-wide sequential binding environment. Rebinding and forward uses

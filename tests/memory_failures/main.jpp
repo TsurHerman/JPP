@@ -1,5 +1,6 @@
 using Base
 using Base.Memory
+using Base.Reflection
 using fixture
 
 status(value<:Buffer) = 0
@@ -17,6 +18,13 @@ partial(index::int64) = {
 }
 stopAt(true, index::int64) = Failure.Stopped
 stopAt(false, index::int64) = make(index)
+
+typeQuery() = {
+    prepare(0 - 1)
+    _ = returnType(buffer, (initialize, Handle, 3, failingAllocator()))
+    check("constructor type query does not invoke initializer", calls(), 0)
+    check("constructor type query does not allocate", allocations(), 0)
+}
 
 payloadFailure() = {
     prepare(0)
@@ -62,6 +70,11 @@ invalidSize() = {
     check("invalid size invokes no initializer", calls(), 0)
     check("invalid size is rejected before allocation", failed(), false)
     check("invalid size allocates nothing", allocations(), 0)
+    oversized = buffer(initialize, Handle, 9223372036854775807, failingAllocator())
+    check("element byte size overflow is rejected", status(oversized), 2)
+    check("oversized storage invokes no initializer", calls(), 0)
+    check("oversized storage is rejected before allocation", failed(), false)
+    check("oversized storage allocates nothing", allocations(), 0)
 }
 counted(index::int64) = {
     mark(index)
@@ -88,6 +101,7 @@ largeBuffer(count::int64) = {
 }
 
 main() = {
+    typeQuery()
     payloadFailure()
     headerFailure()
     initializerFailure()

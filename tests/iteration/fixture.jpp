@@ -1,0 +1,30 @@
+export Handle, Failure, make, amount, calls, mark, reset, live, finish
+
+Failure = zig{ error{Stopped} }
+State = zig{ struct {
+    pub var allocator: std.heap.DebugAllocator(.{}) = .init;
+    pub var calls: i64 = 0;
+    pub var live: i64 = 0;
+    pub fn destroy(_: i64) void { @This().live -= 1; }
+} }
+Handle = zig{ jpp.Managed(i64) }
+make(number::int64) = makeState(State, number)
+makeState(S::type, number::int64) = zig{ blk: {
+    const result = jpp.createManaged(S.allocator.allocator(), number, S.destroy) catch @panic("fixture allocation failed");
+    S.live += 1;
+    break :blk jpp.owned(result);
+} }
+amount(handle::Handle)::int64 = zig{ jpp.managedValue(handle).* }
+mark(index::int64) = markState(State, index)
+markState(S::type, index::int64)::nothing = zig{ {
+    std.debug.assert(S.calls == index);
+    S.calls += 1;
+} }
+calls() = callsState(State)
+callsState(S::type)::int64 = zig{ S.calls }
+reset() = resetState(State)
+resetState(S::type)::nothing = zig{ { S.calls = 0; } }
+live() = liveState(State)
+liveState(S::type)::int64 = zig{ S.live }
+finish() = finishState(State)
+finishState(S::type)::bool = zig{ S.allocator.deinit() == .ok }

@@ -122,8 +122,17 @@ views with managed elements; [failure tests](tests/memory_failures/test.md) forc
 partial initialization and allocator errors. Run these by replacing
 `runtime_inner` with `memory_owned` or `memory_failures` in the commands above.
 The [storage contract](design/memory.md) describes allocator selection, exact
-element types and cleanup. Bracket syntax and multidimensional arrays remain
-separate work.
+element types and cleanup. Its lifecycle and error policy are source methods;
+native leaves provide type facts, allocation and slot operations. Postfix brackets
+are ratified as ordinary `[]` dispatch but unbuilt; array construction and
+multidimensional arrays remain separate work.
+
+`using Base.Iteration` exposes `tryFoldRange(count, initial) do state, index { ... }`.
+It returns a record containing the last successful `state` and a `status` that is
+either nothing or a finite callback error. The loop uses bounded traversal stack;
+the callback retains its construction context. Run the `iteration` case for early
+failure and owned accumulator examples, or `managed_finalizers` for source cleanup
+callbacks whose captures survive until the final owner is released.
 
 The earlier [scoped matvec](tests/runtime_matvec/test.md) remains a regression for
 strided views, temporary outputs and caller-selected pooling. Its
@@ -135,7 +144,7 @@ borrowing remain unbuilt.
 [the two-qubit reference](tests/quantum/test.md) provide additional mathematical
 tests, including complex interference and CHSH. Replace `runtime_inner` in the
 commands with `linear_algebra` or `quantum` to run them. All run under
-`zig build test`. General collection representation, efficient iteration and
+`zig build test`. General collection representation, iteration syntax and
 ownership optimization remain open; see [the development plan](design/workload_driven_algebra.md).
 
 For a small introduction to predicate-qualified dispatch, start with

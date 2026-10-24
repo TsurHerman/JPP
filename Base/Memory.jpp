@@ -1,187 +1,192 @@
-# Typed, initialized storage. Views share one managed allocation; raw slices
-# stay inside this native adapter. Indexing is zero-based and checked.
+# Construction, rollback, finalization and range policy are source functions.
+# Native leaves provide typed storage, ownership transfer and checked access.
+using Base.Any
 export Buffer, Allocator, MemoryError, defaultAllocator
 export buffer, view, read, write, length, elementType
 
 Allocator = zig{ std.mem.Allocator }
 MemoryError = zig{ error{ OutOfMemory, InvalidSize, InvalidRange } }
-
-Native = zig{ struct {
-    fn dropElements(values: anytype) void {
-        var remaining: usize = values.len;
-        while (remaining != 0) {
-            remaining -= 1;
-            jpp.release(values[remaining]);
-        }
-    }
-
-    pub fn Storage(comptime T: type) type {
-        return struct {
-            allocator: std.mem.Allocator,
-            data: []T,
-
-            fn destroy(storage: @This()) void {
-                dropElements(storage.data);
-                storage.allocator.free(storage.data);
-            }
-        };
-    }
-
-    pub fn View(comptime T: type) type {
-        return struct {
-            pub const Element = T;
-            owner: jpp.Managed(Storage(T)),
-            offset: usize,
-            count: usize,
-        };
-    }
-
-    pub fn isView(comptime T: type) bool {
-        if (@typeInfo(T) != .@"struct" or !@hasDecl(T, "Element")) return false;
-        if (@TypeOf(T.Element) != type) return false;
-        return T == View(T.Element);
-    }
-
-    fn Element(comptime B: type) type {
-        if (!isView(B)) @compileError("Memory requires a buffer");
-        return B.Element;
-    }
-
-    fn Initialization(comptime F: type, comptime T: type) type {
-        switch (@typeInfo(T)) {
-            .type, .comptime_int, .comptime_float, .enum_literal, .@"fn", .@"opaque", .noreturn =>
-                @compileError("Memory.buffer requires a runtime element type"),
-            else => {},
-        }
-        const R = jpp.ApplyRet(F, std.meta.Tuple(&.{i64}));
-        const fallible = R != T;
-        const Errors = if (!fallible) error{} else blk: {
-            if (@typeInfo(R) != .error_union or @typeInfo(R).error_union.payload != T)
-                @compileError("Memory.buffer initializer must return its element type or a finite error union containing it");
-            const E = @typeInfo(R).error_union.error_set;
-            if (@typeInfo(E).error_set == null)
-                @compileError("Memory.buffer initializer requires a finite error set");
-            break :blk E;
-        };
-        return struct {
-            const may_fail = fallible;
-            const Result = (error{ OutOfMemory, InvalidSize } || Errors)!View(T);
-        };
-    }
-
-    pub fn initialize(f: anytype, comptime T: type, count: i64, allocator: std.mem.Allocator) Initialization(@TypeOf(f), T).Result {
-        const Init = Initialization(@TypeOf(f), T);
-        if (count < 0) return error.InvalidSize;
-        const size = std.math.cast(usize, count) orelse return error.InvalidSize;
-        if (@sizeOf(T) != 0 and size > std.math.maxInt(usize) / @sizeOf(T)) return error.InvalidSize;
-        const data = try allocator.alloc(T, size);
-        var initialized: usize = 0;
-        errdefer {
-            dropElements(data[0..initialized]);
-            allocator.free(data);
-        }
-        while (initialized < size) : (initialized += 1) {
-            const index: i64 = @intCast(initialized);
-            data[initialized] = if (comptime Init.may_fail)
-                try jpp.apply(f, .{index})
-            else
-                jpp.apply(f, .{index});
-        }
-        const owner = try jpp.createManaged(allocator, Storage(T){ .allocator = allocator, .data = data }, Storage(T).destroy);
-        return .{ .owner = owner, .offset = 0, .count = size };
-    }
-
-    fn sliceOf(b: anytype) []Element(@TypeOf(b)) {
-        const storage = jpp.managedValue(b.owner);
-        if (b.offset > storage.data.len or b.count > storage.data.len - b.offset)
-            @panic("Memory buffer view is out of bounds");
-        return storage.data[b.offset..][0..b.count];
-    }
-
-    pub fn subview(b: anytype, start: i64, count: i64) error{InvalidRange}!@TypeOf(b) {
-        const values = sliceOf(b);
-        if (start < 0 or count < 0) return error.InvalidRange;
-        const begin = std.math.cast(usize, start) orelse return error.InvalidRange;
-        const size = std.math.cast(usize, count) orelse return error.InvalidRange;
-        if (begin > values.len or size > values.len - begin) return error.InvalidRange;
-        return .{ .owner = b.owner, .offset = b.offset + begin, .count = size };
-    }
-
-    fn indexOf(index: i64, count: usize) usize {
-        if (index < 0) @panic("Memory buffer index out of bounds");
-        const result = std.math.cast(usize, index) orelse @panic("Memory buffer index out of bounds");
-        if (result >= count) @panic("Memory buffer index out of bounds");
-        return result;
-    }
-
-    pub fn readAt(b: anytype, index: i64) Element(@TypeOf(b)) {
-        const values = sliceOf(b);
-        return values[indexOf(index, values.len)];
-    }
-
-    fn errorSubset(comptime Narrow: type, comptime Wide: type) bool {
-        const narrow = @typeInfo(Narrow).error_set orelse return false;
-        const wide = @typeInfo(Wide).error_set orelse return false;
-        for (narrow) |item| {
-            var found = false;
-            for (wide) |candidate| {
-                if (std.mem.eql(u8, item.name, candidate.name)) {
-                    found = true;
-                    break;
-                }
-            }
-            if (!found) return false;
-        }
-        return true;
-    }
-
-    // Reassemble only exact element types and their authenticated dispatch
-    // branches. This is sum injection, never a numeric conversion.
-    fn stored(comptime T: type, value: anytype) T {
-        const V = @TypeOf(value);
-        if (comptime V == T) return value;
-        if (comptime jpp.isVariantOf(V, T))
-            return @unionInit(T, @tagName(V.Tag), value.payload);
-        if (comptime @typeInfo(T) == .error_union) {
-            const info = @typeInfo(T).error_union;
-            if (comptime V == info.payload) return @as(T, value);
-            if (comptime @typeInfo(V) == .error_set and errorSubset(V, info.error_set)) return value;
-            if (comptime @typeInfo(V) == .error_union) {
-                if (comptime !errorSubset(@typeInfo(V).error_union.error_set, info.error_set))
-                    @compileError("Memory.write requires the buffer element type");
-                if (value) |payload| return @as(T, stored(info.payload, payload)) else |err| return err;
-            }
-            return @as(T, stored(info.payload, value));
-        }
-        if (comptime @typeInfo(T) == .error_set and @typeInfo(V) == .error_set and errorSubset(V, T)) return value;
-        @compileError("Memory.write requires the buffer element type");
-    }
-
-    pub fn replace(b: anytype, index: i64, value: anytype) void {
-        const T = Element(@TypeOf(b));
-        const values = sliceOf(b);
-        const position = indexOf(index, values.len);
-        const next = jpp.retain(stored(T, value));
-        const previous = values[position];
-        values[position] = next;
-        jpp.release(previous);
-    }
-
-    pub fn countOf(b: anytype) i64 {
-        return @intCast(sliceOf(b).len);
-    }
-} }
-
-Buffer(T::type)::bool = zig{ jpp.requireType(STATIC, "Native").isView(T) }
-defaultAllocator()::Allocator = zig{ std.heap.page_allocator }
+AllocationError = zig{ error{ OutOfMemory, InvalidSize } }
+Data = zig{ struct {} }
+Fallible = zig{ struct {} }
 
 buffer(f, T::type, count::int64) = buffer(f, T, count, defaultAllocator())
-buffer(f, T::type, count::int64, allocator::Allocator) = zig{
-    jpp.owned(jpp.requireType(STATIC, "Native").initialize(f, T, count, allocator))
+buffer(f, T::type, count::int64, allocator::Allocator) = {
+    # Dimensions are runtime data even when supplied by a module constant.
+    # This keeps impossible dispatch arms from evaluating native casts early.
+    dimension = runtimeDimension(count)
+    sized(nonnegative(dimension), initializerMode(f, T), f, T, dimension, allocator)
+}
+sized(false, mode<:Any, f<:Any, T::type, count::int64, allocator::Allocator) = MemoryError.InvalidSize
+sized(true, mode, f, T::type, count::int64, allocator::Allocator) = allocated(allocateSlots(T, count, allocator), mode, f)
+allocated(failure::AllocationError, mode<:Any, f<:Any) = failure
+allocated(slots<:Slots, mode, f) = {
+    progress = walk(capacity(slots), 0) do prefix, index {
+        initializeOne(mode, f, slots, prefix, index)
+    }
+    initialized(progress.status, slots, progress.state)
 }
 
-view(b<:Buffer, start::int64, count::int64) = zig{ jpp.requireType(STATIC, "Native").subview(b, start, count) }
-read(b<:Buffer, index::int64) = zig{ jpp.requireType(STATIC, "Native").readAt(b, index) }
-write(b<:Buffer, index::int64, value)::nothing = zig{ jpp.requireType(STATIC, "Native").replace(b, index, value) }
-length(b<:Buffer)::int64 = zig{ jpp.requireType(STATIC, "Native").countOf(b) }
+# Preserve a declared error-valued element as data. For a fallible initializer,
+# box the success before dispatch so an error-valued T stays inside that box.
+initializeOne(Data, f, slots, prefix, index) = {
+    initializeSlot(slots, index, (f(index),))
+    increment(prefix)
+}
+initializeOne(Fallible, f, slots, prefix, index) = initializeResult(successBox((f(index),)), slots, prefix, index)
+initializeResult(failure<:ErrorValue, slots<:Any, prefix::int64, index::int64) = failure
+initializeResult(box, slots, prefix, index) = {
+    initializeSlot(slots, index, box)
+    increment(prefix)
+}
+
+initialized(status::nothing, slots, prefix) = published(ownSlots(destroy, slots), slots, prefix)
+initialized(failure<:ErrorValue, slots, prefix) = {
+    rollback(slots, prefix)
+    failure
+}
+published(owner<:Owner, slots<:Any, prefix::int64) = makeView(owner, 0, prefix)
+published(failure::AllocationError, slots, prefix) = {
+    rollback(slots, prefix)
+    failure
+}
+destroy(slots) = rollback(slots, capacity(slots))
+rollback(slots, prefix) = {
+    walk(prefix, prefix) do remaining, index::int64 {
+        previous = decrement(remaining)
+        dropSlot(slots, previous)
+        previous
+    }
+    freeSlots(slots)
+}
+
+view(b<:Buffer, start::int64, count::int64) = viewRange(rangeFits(start, count, checkedLength(b)), b, start, count)
+viewRange(false, b<:Any, start::int64, count::int64) = MemoryError.InvalidRange
+viewRange(true, b, start, count) = makeView(b.owner, offsetBy(b.offset, start), count)
+rangeFits(start::int64, count::int64, total::int64) =
+    rangeNonnegative(both(nonnegative(start), nonnegative(count)), start, count, total)
+rangeNonnegative(false, start::int64, count::int64, total::int64) = false
+rangeNonnegative(true, start, count, total) = rangeOrigin(atMost(start, total), start, count, total)
+rangeOrigin(false, start::int64, count::int64, total::int64) = false
+rangeOrigin(true, start, count, total) = atMost(count, difference(total, start))
+validateView(b) = requireView(rangeFits(b.offset, b.count, backingCapacity(b.owner)))
+requireView(true) = unit()
+requireView(false)::nothing = zig{ @panic("Memory buffer view is out of bounds"); }
+
+read(b<:Buffer, index::int64) = {
+    requireIndex(inRange(index, checkedLength(b)))
+    readSlot(b.owner, offsetBy(b.offset, index))
+}
+write(b<:Buffer, index::int64, value) = {
+    requireIndex(inRange(index, checkedLength(b)))
+    # The exchange returns the previous stored owner. Its ordinary source
+    # lifetime ends here, after the retained replacement has been installed.
+    previous = exchangeSlot(b.owner, offsetBy(b.offset, index), value)
+    unit()
+}
+requireIndex(true) = unit()
+requireIndex(false)::nothing = zig{ @panic("Memory buffer index out of bounds"); }
+length(b<:Buffer) = checkedLength(b)
+checkedLength(b) = { validateView(b); b.count }
 elementType(b<:Buffer)::type = zig{ @TypeOf(b).Element }
+
+# Nominal representation only: no lifecycle algorithm lives in these types.
+Shapes = zig{ struct {
+    pub fn Slots(comptime T: type) type {
+        return struct { pub const Element = T; allocator: std.mem.Allocator, data: []T };
+    }
+    pub fn View(comptime T: type) type {
+        return struct { pub const Element = T; owner: jpp.Managed(Slots(T)), offset: i64, count: i64 };
+    }
+} }
+Slots(T::type)::bool = zig{ @typeInfo(T) == .@"struct" and @hasDecl(T, "Element") and @TypeOf(T.Element) == type and T == jpp.requireType(STATIC, "Shapes").Slots(T.Element) }
+Buffer(T::type)::bool = zig{ @typeInfo(T) == .@"struct" and @hasDecl(T, "Element") and @TypeOf(T.Element) == type and T == jpp.requireType(STATIC, "Shapes").View(T.Element) }
+Owner(T::type)::bool = zig{ jpp.isManaged(T) }
+ErrorValue(T::type)::bool = zig{ @typeInfo(T) == .error_set }
+defaultAllocator()::Allocator = zig{ std.heap.page_allocator }
+
+# Source dispatch classifies type facts without running the initializer.
+initializerMode(f, T::type)::type = initRuntime(initRuntimeKind(initKind(T).Value), f, T)
+initRuntime(false, f<:Any, T::type)::type = { initRuntimeError(); type }
+initRuntime(true, f, T::type)::type = initResult(initResultType(f), T)
+initResult(R::type, T::type)::type = initExact(initSameType(R, T).Value, R, T)
+initExact(true, R::type, T::type)::type = Data
+initExact(false, R::type, T::type)::type = initUnion(initKind(R).Value, R, T)
+initUnion(InitKind.error_union, R::type, T::type)::type = initPayload(initSameType(initSuccessType(R), T).Value, R)
+initUnion(kind::InitKind, R::type, T::type)::type = { initResultError(); type }
+initPayload(false, R::type)::type = { initResultError(); type }
+initPayload(true, R::type)::type = initFinite(initFiniteSet(initErrorSet(R)).Value)
+initFinite(true)::type = Fallible
+initFinite(false)::type = { initFiniteError(); type }
+
+InitYes = true
+InitNo = false
+initRuntimeKind(InitKind.type) = InitNo
+initRuntimeKind(InitKind.comptime_int) = InitNo
+initRuntimeKind(InitKind.comptime_float) = InitNo
+initRuntimeKind(InitKind.enum_literal) = InitNo
+initRuntimeKind(InitKind.fn) = InitNo
+initRuntimeKind(InitKind.opaque) = InitNo
+initRuntimeKind(InitKind.noreturn) = InitNo
+initRuntimeKind(kind::InitKind) = InitYes
+
+# Each backend leaf exposes one fact or one diagnostic.
+InitKind = zig{ std.builtin.TypeId }
+initKind(T::type)::type = zig{ jpp.Constant(std.meta.activeTag(@typeInfo(T))) }
+initResultType(f)::type = zig{ jpp.ApplyRet(@TypeOf(f), std.meta.Tuple(&.{i64})) }
+initSameType(left::type, right::type)::type = zig{ jpp.Constant(left == right) }
+initSuccessType(R::type)::type = zig{ @typeInfo(R).error_union.payload }
+initErrorSet(R::type)::type = zig{ @typeInfo(R).error_union.error_set }
+initFiniteSet(E::type)::type = zig{ jpp.Constant(@typeInfo(E).error_set != null) }
+initRuntimeError()::nothing = zig{ @compileError("Memory.buffer requires a runtime element type"); }
+initResultError()::nothing = zig{ @compileError("Memory.buffer initializer must return its element type or a finite error union containing it"); }
+initFiniteError()::nothing = zig{ @compileError("Memory.buffer initializer requires a finite error set"); }
+successBox(box) = boxCase(boxFailed(box), box)
+boxCase(true, box) = boxError(box)
+boxCase(false, box) = boxPayload(box)
+boxFailed(box)::bool = zig{ if (@field(box, "0")) |_| false else |_| true }
+boxError(box) = zig{ if (@field(box, "0")) |_| unreachable else |err| err }
+boxPayload(box) = zig{ .{@field(box, "0") catch unreachable} }
+
+# This private wrapper protects raw-storage invariants from unrelated overloads
+# of a public iteration word; the loop body and its error policy remain source.
+walk(f, count::int64, initial) = zig{ jpp.owned(jpp.tryFoldRange(f, count, initial)) }
+ownSlots(finalizer, slots) = zig{ jpp.owned(jpp.createManagedWith(slots.allocator, slots, finalizer)) }
+allocateSlots(T::type, count::int64, allocator::Allocator) = allocationLimit(atMost(count, maximumCount(T)), T, count, allocator)
+allocationLimit(false, T::type, count::int64, allocator::Allocator) = MemoryError.InvalidSize
+allocationLimit(true, T::type, count::int64, allocator::Allocator) = allocatedData(allocateData(T, count, allocator), allocator)
+allocatedData(failure::AllocationError, allocator::Allocator) = failure
+allocatedData(data, allocator) = makeSlots(data, allocator)
+maximumCount(T::type)::int64 = zig{ @intCast(@min(std.math.maxInt(i64), if (@sizeOf(T) == 0) std.math.maxInt(usize) else std.math.maxInt(usize) / @sizeOf(T))) }
+allocateData(T::type, count::int64, allocator::Allocator) = zig{ allocator.alloc(T, @intCast(count)) }
+makeSlots(data, allocator::Allocator) = zig{ @as(jpp.requireType(STATIC, "Shapes").Slots(@typeInfo(@TypeOf(data)).pointer.child), .{ .allocator = allocator, .data = data }) }
+capacity(slots)::int64 = zig{ @intCast(slots.data.len) }
+initializeSlot(slots, index::int64, box)::nothing = zig{ slots.data[@intCast(index)] = jpp.retain(@field(box, "0")); }
+dropSlot(slots, index::int64)::nothing = zig{ jpp.release(slots.data[@intCast(index)]); }
+freeSlots(slots)::nothing = zig{ slots.allocator.free(slots.data); }
+makeView(owner, offset::int64, count::int64) = zig{ @as(jpp.requireType(STATIC, "Shapes").View(@TypeOf(owner).Payload.Element), .{ .owner = owner, .offset = offset, .count = count }) }
+backingCapacity(owner)::int64 = zig{ @intCast(jpp.managedValue(owner).data.len) }
+readSlot(owner, index::int64) = zig{ jpp.managedValue(owner).data[@intCast(index)] }
+exchangeSlot(owner, index::int64, value) = zig{ blk: {
+    const T = @TypeOf(owner).Payload.Element;
+    if (comptime !jpp.canInjectBranch(T, @TypeOf(value))) @compileError("Memory.write requires the buffer element type");
+    const next = jpp.retain(jpp.injectBranch(T, value));
+    const slot = &jpp.managedValue(owner).data[@intCast(index)];
+    const previous = slot.*;
+    slot.* = next;
+    break :blk jpp.owned(previous);
+} }
+
+# Private integer leaves cannot be replaced by a caller's arithmetic policy.
+runtimeDimension(value::int64)::int64 = zig{ value }
+nonnegative(value::int64)::bool = zig{ value >= 0 }
+both(true, right::bool) = right
+both(false, right::bool) = false
+atMost(left::int64, right::int64)::bool = zig{ left <= right }
+lessThan(left::int64, right::int64)::bool = zig{ left < right }
+inRange(index::int64, count::int64) = both(nonnegative(index), lessThan(index, count))
+increment(index::int64)::int64 = zig{ index + 1 }
+decrement(index::int64)::int64 = zig{ index - 1 }
+difference(left::int64, right::int64)::int64 = zig{ left - right }
+offsetBy(left::int64, right::int64)::int64 = zig{ left + right }
+unit()::nothing = zig{ {} }

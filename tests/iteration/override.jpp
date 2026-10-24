@@ -1,0 +1,2 @@
+export policy
+policy(index::int64) = 100

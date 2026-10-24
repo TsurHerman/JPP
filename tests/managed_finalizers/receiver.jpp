@@ -1,0 +1,16 @@
+using Base
+using fixture
+export consume, disposalPolicy
+
+disposalPolicy(value::int64) = value + 1000
+inspect(value::Handle) = {
+    check("receiver sees the managed resource payload", number(value), 30)
+    check("finalizer capture survives its creating frame", live(), 1)
+}
+inspect(failure::Failure) = check("resource allocation succeeded", false, true)
+consume(makeResource) = {
+    value = makeResource()
+    check("receiver has a different, more specific disposal policy", disposalPolicy(30), 1030)
+    inspect(value)
+    check("finalizer has not run while receiver owns resource", finalizations(), 0)
+}

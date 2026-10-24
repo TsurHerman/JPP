@@ -6,12 +6,15 @@ State = zig{ struct {
     pub var allocator: std.heap.DebugAllocator(.{}) = .init;
     pub var created: i64 = 0;
     pub var freed: i64 = 0;
+    pub var initializer_calls: i64 = 0;
     pub fn destroy(_: i64) void { @This().freed += 1; }
 } }
 Handle = zig{ jpp.Managed(i64) }
 Failure = zig{ error{Missing} }
 Result = zig{ error{Missing}!jpp.requireType(STATIC, "Handle") }
 Choice = zig{ union(enum) { held: jpp.requireType(STATIC, "Handle"), empty: void } }
+BuildError = zig{ error{Stopped} }
+ChoiceResult = zig{ error{Stopped}!jpp.requireType(STATIC, "Choice") }
 
 defaultAllocator() = allocatorOf(State)
 allocatorOf(S::type)::Allocator = zig{ S.allocator.allocator() }
@@ -59,9 +62,63 @@ unionData(b<:Buffer) = {
 }
 unionData(failure::MemoryError) = check("union-element buffer construction succeeds", false, true)
 
+errorElement(index::int64)::Failure = zig{ blk: { _ = index; break :blk error.Missing; } }
+bareErrors(b<:Buffer) = {
+    check("bare error-set element type is preserved exactly", elementType(b), Failure)
+    check("bare error data does not stop initialization", length(b), 2)
+    check("bare error data is readable", value(read(b, 1)), 0 - 1)
+    write(b, 0, Failure.Missing)
+    check("bare error branches can replace stored data", value(read(b, 0)), 0 - 1)
+}
+bareErrors(failure::MemoryError) = check("bare error-set buffer allocated", false, true)
+
+markInitializer() = markNative(State)
+markNative(S::type)::nothing = zig{ { S.initializer_calls += 1; } }
+initializerCalls() = callsNative(State)
+callsNative(S::type)::int64 = zig{ S.initializer_calls }
+createdCount() = createdNative(State)
+createdNative(S::type)::int64 = zig{ S.created }
+freedCount() = freedNative(State)
+freedNative(S::type)::int64 = zig{ S.freed }
+fallibleChoice(index::int64)::ChoiceResult = {
+    markInitializer()
+    choiceAt(index == 1, index)
+}
+choiceAt(true, index::int64) = BuildError.Stopped
+choiceAt(false, index::int64) = asChoice(make(index + 30), false)
+buildStatus(b<:Buffer) = 0
+buildStatus(BuildError.Stopped) = 1
+buildStatus(failure::MemoryError) = 2
+fallibleUnion() = {
+    beforeCreated = createdCount()
+    beforeFreed = freedCount()
+    check("finite error with union success payload aborts construction", buildStatus(buffer(fallibleChoice, Choice, 3)), 1)
+    check("fallible union initializer stops before the next index", initializerCalls(), 2)
+    check("fallible union creates only its successful managed payload", createdCount() - beforeCreated, 1)
+    check("fallible union rollback releases its active payload", freedCount() - beforeFreed, 1)
+}
+
+middle(b<:Buffer) = view(b, 1, 2)
+middle(failure::MemoryError) = failure
+last(b<:Buffer) = view(b, 1, 1)
+last(failure::MemoryError) = failure
+returnedNestedView() = last(middle(buffer(int64, 4) do index { index + 10 }))
+inspectNested(b<:Buffer) = {
+    check("nested view composes both nonzero origins", read(b, 0), 12)
+    check("nested view preserves its logical count", length(b), 1)
+    check("nested view checks its own extent", rangeStatus(view(b, 1, 1)), 1)
+    check("nested empty view at end remains valid", rangeStatus(view(b, 1, 0)), 0)
+}
+inspectNested(failure::MemoryError) = check("nested view constructed", false, true)
+rangeStatus(b<:Buffer) = 0
+rangeStatus(MemoryError.InvalidRange) = 1
+
 exercise() = {
     errorData(buffer(Result, 2) do i { asResult(make(i + 10), i == 0) })
     unionData(buffer(Choice, 2) do i { asChoice(make(i + 20), i == 0) })
+    bareErrors(buffer(errorElement, Failure, 2))
+    fallibleUnion()
+    inspectNested(returnedNestedView())
 }
 released() = releasedNative(State)
 releasedNative(S::type)::bool = zig{ S.created == S.freed }

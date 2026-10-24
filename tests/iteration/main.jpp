@@ -1,0 +1,88 @@
+using Base
+using Base.Iteration
+using fixture
+using receiver
+
+export policy
+policy(index<:Any) = index + 1
+next(total::int64, index::int64) = total + policy(index)
+successful(::nothing) = true
+successful(Failure.Stopped) = false
+
+counted(total::int64, index::int64) = {
+    mark(index)
+    total + index
+}
+partial(total::int64, index::int64) = {
+    mark(index)
+    partialStep(index == 3, total, index)
+}
+partialStep(true, total::int64, index::int64) = Failure.Stopped
+partialStep(false, total::int64, index::int64) = total + index + 1
+replace(current::Handle, index::int64) = {
+    mark(index)
+    make(amount(current) + index + 1)
+}
+partialOwner(current::Handle, index::int64) = {
+    mark(index)
+    ownerStep(index == 2, current, index)
+}
+ownerStep(true, current::Handle, index::int64) = Failure.Stopped
+ownerStep(false, current::Handle, index::int64) = make(amount(current) + index + 1)
+
+ownedSuccess() = {
+    seed = make(0)
+    result = tryFoldRange(replace, 3, seed)
+    check("managed fold returns its final owned state", amount(result.state), 6)
+    check("managed success status is void", successful(result.status), true)
+    check("replaced intermediate states release before return", live(), 2)
+}
+ownedFailure() = {
+    seed = make(0)
+    result = tryFoldRange(partialOwner, 5, seed)
+    check("failed managed fold returns last successful owned state", amount(result.state), 3)
+    check("failed managed fold returns explicit status", successful(result.status), false)
+    check("failed fold invokes no later callbacks", calls(), 3)
+    check("failed fold releases replaced managed states", live(), 2)
+}
+ownedAlias() = {
+    seed = make(7)
+    result = tryFoldRange(4, seed) do current, index {
+        mark(index)
+        current
+    }
+    check("alias state survives replacement of its previous owner", amount(result.state), 7)
+    check("alias fold retains one shared allocation", live(), 1)
+}
+
+main() = {
+    result = tryFoldRange(counted, 10000, 0)
+    check("runtime fold runs with bounded stack", result.state, 49995000)
+    check("runtime fold invokes indices once in increasing order", calls(), 10000)
+    check("infallible fold reports success", successful(result.status), true)
+    reset()
+    empty = tryFoldRange(counted, 0, 41)
+    check("empty fold preserves initial state", empty.state, 41)
+    check("empty fold invokes no callback", calls(), 0)
+    stopped = tryFoldRange(partial, 10, 0)
+    check("fallible fold retains completed prefix", stopped.state, 6)
+    check("fallible fold returns callback error separately", successful(stopped.status), false)
+    check("fold stops at first callback error", calls(), 4)
+    captured = 7
+    closureResult = tryFoldRange(3, 0) do total, index {
+        total + captured + index
+    }
+    check("fold applies runtime closure captures", closureResult.state, 24)
+    throughReceiver = run(next, 3, 0)
+    check("callback retains creator policy through another receiver", throughReceiver.state, 6)
+    reset()
+    ownedSuccess()
+    check("successful returned state releases at consumer exit", live(), 0)
+    reset()
+    ownedFailure()
+    check("failed returned state releases at consumer exit", live(), 0)
+    reset()
+    ownedAlias()
+    check("alias state releases once at consumer exit", live(), 0)
+    check("fold leaves no managed allocation leaks", finish(), true)
+}

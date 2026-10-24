@@ -1,0 +1,1 @@
+tryFoldRange callback must return the state type or a finite error union containing it

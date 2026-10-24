@@ -1,0 +1,60 @@
+using Base
+
+export Handle, Failure, make, number, resource, failedResource, prepareFailure
+export record, disposalPolicy, observedValue, observedCapture, finalizations
+export live, created, freed, inducedFailure, finish
+
+State = zig{ struct {
+    pub var allocator: std.heap.DebugAllocator(.{}) = .init;
+    pub var failing: std.testing.FailingAllocator = undefined;
+    pub var created: i64 = 0;
+    pub var freed: i64 = 0;
+    pub var finalizations: i64 = 0;
+    pub var observed_value: i64 = 0;
+    pub var observed_capture: i64 = 0;
+    pub fn destroy(_: i64) void { @This().freed += 1; }
+} }
+Handle = zig{ jpp.Managed(i64) }
+Failure = zig{ error{OutOfMemory} }
+
+make(value::int64) = makeNative(State, value)
+makeNative(S::type, value::int64) = zig{ blk: {
+    const result = jpp.createManaged(S.allocator.allocator(), value, S.destroy) catch @panic("fixture element allocation failed");
+    S.created += 1;
+    break :blk jpp.owned(result);
+} }
+number(value::Handle)::int64 = zig{ jpp.managedValue(value).* }
+resource(f, value) = resourceNative(State, f, value)
+resourceNative(S::type, f, value) = zig{ jpp.owned(jpp.createManagedWith(S.allocator.allocator(), value, f)) }
+failedResource(f, value) = failedNative(State, f, value)
+failedNative(S::type, f, value) = zig{ jpp.owned(jpp.createManagedWith(S.failing.allocator(), value, f)) }
+prepareFailure() = prepareNative(State)
+prepareNative(S::type)::nothing = zig{ {
+    S.failing = std.testing.FailingAllocator.init(S.allocator.allocator(), .{ .fail_index = 0 });
+} }
+inducedFailure() = failureNative(State)
+failureNative(S::type)::bool = zig{ S.failing.has_induced_failure }
+
+# A later receiver has a more specific method. The saved finalizer must retain
+# this context, where only the generic policy is present.
+disposalPolicy(value<:Any) = value + 100
+record(value::int64, captured::int64) = recordNative(State, value, captured)
+recordNative(S::type, value::int64, captured::int64)::nothing = zig{ {
+    S.finalizations += 1;
+    S.observed_value = value;
+    S.observed_capture = captured;
+} }
+observedValue() = observedNative(State)
+observedNative(S::type)::int64 = zig{ S.observed_value }
+observedCapture() = captureNative(State)
+captureNative(S::type)::int64 = zig{ S.observed_capture }
+finalizations() = finalizedNative(State)
+finalizedNative(S::type)::int64 = zig{ S.finalizations }
+live() = liveNative(State)
+liveNative(S::type)::int64 = zig{ S.created - S.freed }
+created() = createdNative(State)
+createdNative(S::type)::int64 = zig{ S.created }
+freed() = freedNative(State)
+freedNative(S::type)::int64 = zig{ S.freed }
+finish() = finishNative(State)
+finishNative(S::type)::bool = zig{ S.allocator.deinit() == .ok }
