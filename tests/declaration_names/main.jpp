@@ -3,10 +3,12 @@ using preds
 using Base.Test
 
 main() = {
-    check("defined name in an ordinary signature", identify(Signed), 1)
+    check("defined name in an ordinary signature", identify(WideSigned), 1)
     check("another defined name", identify(Wide), 2)
     check("unrelated type", identify(int64), 0)
     check("fresh uppercase name is a binder", identity(7), 7)
-    check("defined class order", <:(Signed, Wide), true)
-    check("order direction is explicit", <:(Wide, Signed), false)
+    check("wide signed includes int64", WideSigned(int64), true)
+    check("wide signed excludes narrow integers", WideSigned(int16), false)
+    check("defined class order", <:(WideSigned, Wide), true)
+    check("order direction is explicit", <:(Wide, WideSigned), false)
 }

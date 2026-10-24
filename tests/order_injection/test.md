@@ -4,8 +4,8 @@ An int64 input satisfies both `Integer` and `Signed`. These same-module methods
 therefore compete at the same predicate rank:
 
 ```jpp
-category(::T) where T <: Integer = 1
-category(::T) where T <: Signed = 2
+category(::T) where T <: Integer = "integer"
+category(::T) where T <: Signed = "signed"
 ```
 
 This case adds exactly the priority the library needs:
@@ -14,7 +14,7 @@ This case adds exactly the priority the library needs:
 <:(Signed, Integer) = true
 ```
 
-`category(1)` must select the Signed method and return its marker, 2. The
+`category(1)` must select the Signed method and return `"signed"`. The
 [where_gate_clash](../where_gate_clash/test.md) case keeps the same overlap but
 omits this edge, so compilation must fail.
 

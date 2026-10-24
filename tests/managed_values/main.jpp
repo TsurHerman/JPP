@@ -5,10 +5,10 @@ using fixture
 
 identity(value) = value
 keep(f) = f
-resultValue(value::Handle) = read(value)
-resultValue(Failure.Denied) = 0 - 1
-choiceValue(value<:isHeld) = read(value.payload)
-choiceValue(value<:isEmpty) = 0
+resultMatches(value::Handle, expected::int64) = read(value) == expected
+resultMatches(Failure.Denied, expected::int64) = false
+choiceMatches(value<:isHeld, expected::int64) = read(value.payload) == expected
+choiceMatches(value<:isEmpty, expected::int64) = false
 
 newView(value) = {
     owner = make(value)
@@ -75,10 +75,10 @@ exerciseArrays() = {
 
 exerciseSums() = {
     owner = make(9)
-    check("success payload survives native and source returns", resultValue(identity(asResult(owner, false))), 9)
-    check("error branch carries no managed payload", resultValue(identity(asResult(owner, true))), 0 - 1)
-    check("active union payload retains its owner", choiceValue(identity(asChoice(owner, false))), 9)
-    check("inactive union branch carries no owner", choiceValue(identity(asChoice(owner, true))), 0)
+    check("success payload survives native and source returns", resultMatches(identity(asResult(owner, false)), 9), true)
+    check("error branch carries no managed payload", resultMatches(identity(asResult(owner, true)), 9), false)
+    check("active union payload retains its owner", choiceMatches(identity(asChoice(owner, false)), 9), true)
+    check("inactive union branch carries no owner", choiceMatches(identity(asChoice(owner, true)), 9), false)
     check("branch copies share one allocation", live(), 1)
 }
 

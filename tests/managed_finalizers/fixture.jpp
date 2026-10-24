@@ -1,7 +1,7 @@
 using Base
 
 export Handle, Failure, make, number, resource, failedResource, prepareFailure
-export record, disposalPolicy, observedValue, observedCapture, finalizations
+export record, disposalPolicy, observedPolicy, observedValue, observedCapture, finalizations
 export live, created, freed, inducedFailure, finish
 
 State = zig{ struct {
@@ -12,6 +12,7 @@ State = zig{ struct {
     pub var finalizations: i64 = 0;
     pub var observed_value: i64 = 0;
     pub var observed_capture: i64 = 0;
+    pub var observed_policy: []const u8 = "";
     pub fn destroy(_: i64) void { @This().freed += 1; }
 } }
 Handle = zig{ jpp.Managed(i64) }
@@ -37,13 +38,16 @@ failureNative(S::type)::bool = zig{ S.failing.has_induced_failure }
 
 # A later receiver has a more specific method. The saved finalizer must retain
 # this context, where only the generic policy is present.
-disposalPolicy(value<:Any) = value + 100
-record(value::int64, captured::int64) = recordNative(State, value, captured)
-recordNative(S::type, value::int64, captured::int64)::nothing = zig{ {
+disposalPolicy(value<:Any) = "creator"
+record(value::int64, captured::int64, policy::string) = recordNative(State, value, captured, policy)
+recordNative(S::type, value::int64, captured::int64, policy::string)::nothing = zig{ {
     S.finalizations += 1;
     S.observed_value = value;
     S.observed_capture = captured;
+    S.observed_policy = policy;
 } }
+observedPolicy() = policyNative(State)
+policyNative(S::type)::string = zig{ S.observed_policy }
 observedValue() = observedNative(State)
 observedNative(S::type)::int64 = zig{ S.observed_value }
 observedCapture() = captureNative(State)

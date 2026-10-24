@@ -3,8 +3,14 @@ using Base.Equality
 using bridge
 
 main() = {
-    check("independent provider chooses plus precedence", 1 + 2 * 3, 36)
-    check("independent provider chooses right plus association", 1 + 2 + 3, 33)
-    check("parentheses override independent plus association", (1 + 2) + 3, 123)
-    check("other Base leaves coexist with custom arithmetic syntax", 1 + 2 == 12, true)
+    check("independent plus precedence groups before multiplication", 1 + 2 * 3, 9)
+    check("right-associated addition keeps its arithmetic result", 1 + 2 + 3, 6)
+    rightInputs = additionInputs()
+    check("right association evaluates the outer left operand", rightInputs.left, 1)
+    check("right association sums the inner right expression first", rightInputs.right, 5)
+    check("parentheses preserve the arithmetic result", (1 + 2) + 3, 6)
+    leftInputs = additionInputs()
+    check("parentheses move the inner sum to the left", leftInputs.left, 3)
+    check("parentheses leave the final right operand", leftInputs.right, 3)
+    check("other Base leaves coexist with custom arithmetic syntax", 1 + 2 == 3, true)
 }

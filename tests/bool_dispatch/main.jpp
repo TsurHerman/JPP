@@ -29,8 +29,8 @@ preferExact(true) = 1
 named(Yes) = 11
 named(No) = 22
 sameNamed(Yes, Yes) = 33
-allTrue(true...) = 9
-allTrue(values::bool...) = 0
+allTrue(true...) = true
+allTrue(values::bool...) = false
 
 enabled(value::bool) = value
 guarded(flag::bool) where enabled(flag) = "enabled"
@@ -66,8 +66,8 @@ main() = {
     check("named true constant remains an exact value pattern", named(runtimeBool(true)), 11)
     check("named false constant remains an exact value pattern", named(runtimeBool(false)), 22)
     check("repeated named exact Boolean patterns are valid", sameNamed(Yes, Yes), 33)
-    check("exact Boolean rest checks every supplied value", allTrue(Yes, Yes), 9)
-    check("Boolean rest rejects one false value", allTrue(runtimeBool(true), runtimeBool(false)), 0)
+    check("exact Boolean rest checks every supplied value", allTrue(Yes, Yes), true)
+    check("Boolean rest rejects one false value", allTrue(runtimeBool(true), runtimeBool(false)), false)
     check("a Boolean value guard selects true", guarded(runtimeBool(true)), "enabled")
     check("a Boolean value guard leaves the typed false default", guarded(runtimeBool(false)), "disabled")
     check("an exact Boolean remains above a guarded default", exactAboveGuard(runtimeBool(true)), 1)

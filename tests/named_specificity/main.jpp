@@ -1,27 +1,27 @@
 using Base
 export pick, cross, gated, Signed, Wide, <:
 
-pick(; a<:Any, b::int64) = 1
-pick(; b::int64, a::int64) = 2
+pick(; a<:Any, b::int64) = "integer b"
+pick(; b::int64, a::int64) = "two integers"
 
-cross(; a::int64, b<:Any) = 3
-cross(; b::int64, a<:Any) = 4
-cross(; b::int64, a::int64) = 5
+cross(; a::int64, b<:Any) = "integer a"
+cross(; b::int64, a<:Any) = "integer b"
+cross(; b::int64, a::int64) = "two integers"
 
-Signed(::type)::bool = true
+Signed(T::type)::bool = zig{ @typeInfo(T) == .int and @typeInfo(T).int.signedness == .signed }
 
-Wide(::type)::bool = true
+Wide(T::type)::bool = zig{ @typeInfo(T) == .int and @typeInfo(T).int.bits >= 32 }
 
 <:(Signed, Wide) = true
 
-gated(; left<:Wide, right<:Any) = 6
-gated(; right<:Any, left<:Signed) = 7
+gated(; left<:Wide, right<:Any) = "wide left"
+gated(; right<:Any, left<:Signed) = "signed left"
 
 main() = {
-    check("constraints align by field name", pick(; a = 1, b = 2), 2)
-    check("call permutation retains winner", pick(; b = 2, a = 1), 2)
-    check("intersection cures named crossing", cross(; a = 1, b = 2), 5)
-    check("left branch", cross(; a = 1, b = 2.0), 3)
-    check("right branch", cross(; b = 1, a = 2.0), 4)
-    check("authored gate order aligns by name", gated(; left = 1, right = 2), 7)
+    check("constraints align by field name", pick(; a = 1, b = 2), "two integers")
+    check("call permutation retains winner", pick(; b = 2, a = 1), "two integers")
+    check("intersection cures named crossing", cross(; a = 1, b = 2), "two integers")
+    check("left branch", cross(; a = 1, b = 2.0), "integer a")
+    check("right branch", cross(; b = 1, a = 2.0), "integer b")
+    check("authored gate order aligns by name", gated(; left = 1, right = 2), "signed left")
 }

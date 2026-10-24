@@ -1,0 +1,4 @@
+using Base.Value
+
+Unbounded = zig{ 17 }
+main() = runtimeValue(Unbounded)

@@ -1,0 +1,4 @@
+export deliveryFee
+
+# Members receive free delivery; item prices are unchanged.
+deliveryFee() = 0

@@ -1,2 +1,2 @@
 using provider
-export +, *
+export +, *, additionInputs

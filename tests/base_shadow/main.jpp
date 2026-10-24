@@ -3,6 +3,7 @@ using Base
 using Base.Test
 
 main() = {
-    check("source Base replaces the library root", 2 + 3, 1005)
-    check("the same replacement reaches imported modules", double(5), 1010)
+    check("source Base replaces the library root", 2 + 3, 5)
+    check("the same replacement reaches imported modules", double(5), 10)
+    check("both additions use the source provider", additionCalls(), 2)
 }

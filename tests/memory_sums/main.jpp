@@ -31,34 +31,37 @@ Held(T::type) = heldType(T, Choice)
 heldType(T::type, U::type)::bool = zig{ jpp.isVariant(T, U, .held) }
 Empty(T::type) = emptyType(T, Choice)
 emptyType(T::type, U::type)::bool = zig{ jpp.isVariant(T, U, .empty) }
-value(handle::Handle) = number(handle)
-value(Failure.Missing) = 0 - 1
-value(item<:Held) = number(item.payload)
-value(item<:Empty) = 0 - 2
+checkPayload(label::string, handle::Handle, expected::int64) = check(label, number(handle), expected)
+checkPayload(label::string, item<:Held, expected::int64) = check(label, number(item.payload), expected)
+checkPayload(label::string, item<:Any, expected::int64) = check(label, false, true)
+isMissing(Failure.Missing) = true
+isMissing(item<:Any) = false
+isEmpty(item<:Empty) = true
+isEmpty(item<:Any) = false
 
 errorData(b<:Buffer) = {
     check("exact error-union element type is preserved", elementType(b), Result)
-    check("initializer error is stored when it is the declared element type", value(read(b, 0)), 0 - 1)
-    check("successful error-union payload retains its managed value", value(read(b, 1)), 11)
+    check("initializer error is stored when it is the declared element type", isMissing(read(b, 0)), true)
+    checkPayload("successful error-union payload retains its managed value", read(b, 1), 11)
     write(b, 0, make(70))
-    check("writing success injects the exact error-union payload", value(read(b, 0)), 70)
+    checkPayload("writing success injects the exact error-union payload", read(b, 0), 70)
     write(b, 1, Failure.Missing)
-    check("writing an error preserves its declared set identity", value(read(b, 1)), 0 - 1)
+    check("writing an error preserves its declared set identity", isMissing(read(b, 1)), true)
     write(b, 0, read(b, 0))
-    check("error-union self replacement keeps its owned payload", value(read(b, 0)), 70)
+    checkPayload("error-union self replacement keeps its owned payload", read(b, 0), 70)
 }
 errorData(failure::MemoryError) = check("error-element buffer construction succeeds", false, true)
 
 unionData(b<:Buffer) = {
     check("tagged-union element type is preserved", elementType(b), Choice)
-    check("empty active variant has no managed child", value(read(b, 0)), 0 - 2)
-    check("held active variant owns its managed child", value(read(b, 1)), 21)
+    check("empty active variant has no managed child", isEmpty(read(b, 0)), true)
+    checkPayload("held active variant owns its managed child", read(b, 1), 21)
     write(b, 0, asChoice(make(80), false))
-    check("write reconstructs authenticated dispatch variants", value(read(b, 0)), 80)
+    checkPayload("write reconstructs authenticated dispatch variants", read(b, 0), 80)
     write(b, 1, asChoice(make(90), true))
-    check("replacing a held variant with empty releases its stored child", value(read(b, 1)), 0 - 2)
+    check("replacing a held variant with empty releases its stored child", isEmpty(read(b, 1)), true)
     write(b, 0, read(b, 0))
-    check("tagged-union self replacement keeps its owned child", value(read(b, 0)), 80)
+    checkPayload("tagged-union self replacement keeps its owned child", read(b, 0), 80)
 }
 unionData(failure::MemoryError) = check("union-element buffer construction succeeds", false, true)
 
@@ -66,9 +69,9 @@ errorElement(index::int64)::Failure = zig{ blk: { _ = index; break :blk error.Mi
 bareErrors(b<:Buffer) = {
     check("bare error-set element type is preserved exactly", elementType(b), Failure)
     check("bare error data does not stop initialization", length(b), 2)
-    check("bare error data is readable", value(read(b, 1)), 0 - 1)
+    check("bare error data is readable", isMissing(read(b, 1)), true)
     write(b, 0, Failure.Missing)
-    check("bare error branches can replace stored data", value(read(b, 0)), 0 - 1)
+    check("bare error branches can replace stored data", isMissing(read(b, 0)), true)
 }
 bareErrors(failure::MemoryError) = check("bare error-set buffer allocated", false, true)
 
@@ -86,13 +89,13 @@ fallibleChoice(index::int64)::ChoiceResult = {
 }
 choiceAt(true, index::int64) = BuildError.Stopped
 choiceAt(false, index::int64) = asChoice(make(index + 30), false)
-buildStatus(b<:Buffer) = 0
-buildStatus(BuildError.Stopped) = 1
-buildStatus(failure::MemoryError) = 2
+buildStatus(b<:Buffer) = "ok"
+buildStatus(BuildError.Stopped) = "stopped"
+buildStatus(failure::MemoryError) = "allocation failed"
 fallibleUnion() = {
     beforeCreated = createdCount()
     beforeFreed = freedCount()
-    check("finite error with union success payload aborts construction", buildStatus(buffer(fallibleChoice, Choice, 3)), 1)
+    check("finite error with union success payload aborts construction", buildStatus(buffer(fallibleChoice, Choice, 3)), "stopped")
     check("fallible union initializer stops before the next index", initializerCalls(), 2)
     check("fallible union creates only its successful managed payload", createdCount() - beforeCreated, 1)
     check("fallible union rollback releases its active payload", freedCount() - beforeFreed, 1)
@@ -106,12 +109,12 @@ returnedNestedView() = last(middle(buffer(int64, 4) do index { index + 10 }))
 inspectNested(b<:Buffer) = {
     check("nested view composes both nonzero origins", read(b, 0), 12)
     check("nested view preserves its logical count", length(b), 1)
-    check("nested view checks its own extent", rangeStatus(view(b, 1, 1)), 1)
-    check("nested empty view at end remains valid", rangeStatus(view(b, 1, 0)), 0)
+    check("nested view checks its own extent", rangeStatus(view(b, 1, 1)), "invalid range")
+    check("nested empty view at end remains valid", rangeStatus(view(b, 1, 0)), "ok")
 }
 inspectNested(failure::MemoryError) = check("nested view constructed", false, true)
-rangeStatus(b<:Buffer) = 0
-rangeStatus(MemoryError.InvalidRange) = 1
+rangeStatus(b<:Buffer) = "ok"
+rangeStatus(MemoryError.InvalidRange) = "invalid range"
 
 exercise() = {
     errorData(buffer(Result, 2) do i { asResult(make(i + 10), i == 0) })

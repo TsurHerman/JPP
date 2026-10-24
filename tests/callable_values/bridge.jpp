@@ -1,2 +1,2 @@
 using receiver
-export F, sort, receiverPolicy, receiverLess, inspect, retain
+export F, sort, receiverPolicy, receiverLess, comparisonCalls, resetComparisonCalls, inspect, retain

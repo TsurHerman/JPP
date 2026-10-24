@@ -1,10 +1,8 @@
-# the PLAIN world: no override. report(x) = double(x) = x + x.
-using ints
 using stats
-using algebra
+using pricing
 using Base.Test
 
 main() = {
-    check("plain: report(21) = 21+21", report(21), 42)
-    check("plain: square(21) = 21*21", square(21), 441)
+    check("ordinary delivery adds its flat charge", quote(2, 2000), 4500)
+    check("item pricing multiplies quantity and unit price", goodsTotal(2, 2000), 4000)
 }

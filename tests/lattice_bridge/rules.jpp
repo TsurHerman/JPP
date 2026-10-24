@@ -2,7 +2,7 @@
 using preds
 export gap, itsy
 
-gap(::T) where T <: Tiny = 10
-gap(::T) where T <: Numeric = 20
+gap(::T) where T <: Tiny = "tiny"
+gap(::T) where T <: Numeric = "numeric"
 
 itsy()::int8 = zig{ 3 }

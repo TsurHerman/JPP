@@ -3,11 +3,11 @@
 Two programs make the same calls with different imports:
 
 | Program | Leading provider | Direct `tag(21)` | Library `probe(21)` |
-|---|---|---:|---:|
-| `plain.jpp` | `base` | 1 | 1 |
-| `shadowed.jpp` | `loud` | 99 | 99 |
+|---|---|---|---|
+| `plain.jpp` | `base` | "base" | "base" |
+| `shadowed.jpp` | `loud` | "loud" | "loud" |
 
-The numbers identify the provider that answered. Both providers have the same
+The labels identify the provider that answered. Both providers have the same
 signature; only their context positions differ.
 
 `lib.jpp` declares `export probe, tag`. Its `probe(x) = tag(x)` therefore has a

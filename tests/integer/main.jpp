@@ -1,0 +1,52 @@
+using Base
+using Base.Integer
+using Base.Reflection
+
+integer(T::type, value::int64)::T = zig{ @intCast(value) }
+minimum(T::type)::T = zig{ std.math.minInt(T) }
+maximum(T::type)::T = zig{ std.math.maxInt(T) }
+typeOf(value)::type = zig{ @TypeOf(value) }
+
+arithmetic(T::type) = {
+    one = integer(T, 1)
+    two = integer(T, 2)
+    three = integer(T, 3)
+    four = integer(T, 4)
+    seven = integer(T, 7)
+    check("3 + 4", three + four, seven)
+    check("7 - 4", seven - four, three)
+    check("3 * 4", three * four, integer(T, 12))
+    check("7 / 2", seven / two, 3.5)
+    check("div(7, 2)", div(seven, two), three)
+    check("addition preserves integer width", typeOf(three + four), T)
+    check("subtraction preserves integer width", typeOf(seven - four), T)
+    check("multiplication preserves integer width", typeOf(three * four), T)
+    check("3 < 4", three < four, true)
+    check("4 < 3", four < three, false)
+    check("3 <= 3", three <= three, true)
+    check("4 <= 3", four <= three, false)
+    check("4 > 3", four > three, true)
+    check("3 >= 3", three >= three, true)
+    check("3 >= 4", three >= four, false)
+    check("minimum < maximum", minimum(T) < maximum(T), true)
+    check("addition wraps at the type boundary", maximum(T) + one, minimum(T))
+    check("subtraction wraps at the type boundary", minimum(T) - one, maximum(T))
+}
+
+nan()::float64 = zig{ std.math.nan(f64) }
+main() = {
+    arithmetic(int8)
+    arithmetic(int32)
+    arithmetic(int64)
+    arithmetic(uint8)
+    arithmetic(uint32)
+    check("signed types are integers", Integer(int8), true)
+    check("unsigned types are integers", Integer(uint32), true)
+    check("float types are not integers", Integer(float64), false)
+    check("bool is not an integer", Integer(bool), false)
+    check("mixed widths require an explicit conversion", analyze(+, (integer(int8, 1), integer(int32, 1))).status, "missing")
+    check("floating <= includes equality", 2.5 <= 2.5, true)
+    check("floating >= includes equality", 2.5 >= 2.5, true)
+    check("NaN is not <= itself", nan() <= nan(), false)
+    check("NaN is not >= itself", nan() >= nan(), false)
+}

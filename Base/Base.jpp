@@ -8,4 +8,4 @@ using Base.Equality
 using Base.Function
 using Base.Test
 using Base.Tuple
-export +, -, *, /, div, <, >, &&, ||, ==, isOneOf, Any, Function, <:, len, first, tail, check
+export +, -, *, /, div, <, >, <=, >=, &&, ||, ==, isOneOf, Any, Function, <:, len, first, tail, check

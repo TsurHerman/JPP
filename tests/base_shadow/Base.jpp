@@ -1,5 +1,10 @@
 @defineInfix(+, 10)
 # This source module replaces the ordinary library module in full.
-export +
+export +, additionCalls
 
-+(a::int64, b::int64)::int64 = zig{ a + b + 1000 }
+Audit = zig{ struct { pub var calls: i64 = 0; } }
++(a::int64, b::int64)::int64 = zig{ blk: {
+    jpp.requireType(STATIC, "Audit").calls += 1;
+    break :blk a +% b;
+} }
+additionCalls()::int64 = zig{ jpp.requireType(STATIC, "Audit").calls }

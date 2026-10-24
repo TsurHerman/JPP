@@ -15,15 +15,15 @@ Every int16 satisfies all four predicates. Each predicate has its own `kind`
 method, and the four authored edges leave SmallSigned as the sole winner.
 Other inputs demonstrate the two incomparable middle rules and the fallback:
 
-| Input type | Winning rule | Result marker |
-|---|---|---:|
-| int16 | SmallSigned | 4 |
-| int64 | Signed | 3 |
-| uint16 | Small | 2 |
-| float64 | Numeric | 1 |
-| string | Any | 0 |
+| Input type | Winning rule | Result |
+|---|---|---|
+| int16 | SmallSigned | "small signed" |
+| int64 | Signed | "signed" |
+| uint16 | Small | "small" |
+| float64 | Numeric | "numeric" |
+| string | Any | "other" |
 
-The numbers identify the selected method. Base supplies the ordinary order
+The result names the selected classification. Base supplies the ordinary order
 placing the four domain predicates ahead of Any.
 
 There is deliberately no direct `SmallSigned <: Numeric` edge. This succeeds

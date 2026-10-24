@@ -5,9 +5,10 @@ effective context where the value is obtained. A module alias to a word identity
 does the same when used. Passing, returning, locally binding, or storing an
 existing reference preserves its context rather than capturing another one.
 
-The main module's `transform` calls `adjust`. A reference created in main returns
-10, while one returned by the maker sees its extra module's more specific policy
-and returns 100. Passing main's reference through the maker still returns 10.
+The main module's `transform` calls `adjust`, whose default doubles its input.
+A reference created in main maps 3 to 6. One returned by the maker sees an
+integer-specific increment policy and maps 3 to 4. Passing main's reference
+through the maker still returns 6.
 The difference reaches calls inside the selected method, not just its entry.
 
 Word identity remains independent of this invocation environment. Native

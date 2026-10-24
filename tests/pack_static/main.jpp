@@ -1,6 +1,8 @@
 using Base
 export identity, withEffect, pass, kind
 
+Counter = zig{ struct { pub var calls: i64 = 0; } }
+
 identity(x) = x
 
 withEffect(x) = {
@@ -12,19 +14,10 @@ pass(; value) = value
 
 kind(::T) where T = T
 
-tick()::nothing = zig{
-    {
-        jpp.test_failures += 1;
-    }
-}
-
-untick()::nothing = zig{
-    {
-        jpp.test_failures -= 1;
-    }
-}
-
-count()::int64 = zig{ @intCast(jpp.test_failures) }
+tick() = recordCall(Counter)
+recordCall(C::type)::nothing = zig{ C.calls += 1; }
+count() = readCount(Counter)
+readCount(C::type)::int64 = zig{ C.calls }
 
 nativeType()::type = zig{
     struct { comptime dimension: i64 = 3, data: i64, comptime Elem: type = i64 }
@@ -46,7 +39,6 @@ main() = {
     checkStatic(retained)
     value = withEffect(source.dimension)
     seen = count()
-    _ = untick()
     check("static result does not erase runtime effects", seen, 1)
     check("static result value", value, 3)
 }

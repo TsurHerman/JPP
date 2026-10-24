@@ -5,9 +5,10 @@ There are no resource callbacks around the numerical expression. `arrays.jpp`
 implements tagged view records, literal constructors, runtime generators,
 transpose and row views, contraction and output traversal in ordinary source.
 The arithmetic expression is `total + at(a, index) * at(x, index)`.
-The `caller_policy.jpp` program overrides scalar multiplication to add one per
-term; the same matrix product consequently returns 17 and 35 instead of 14 and
-32. This verifies caller context reaches the actual source contraction.
+The `caller_policy.jpp` program instruments scalar multiplication while retaining
+its mathematical result. The product remains `(14, 32)`, and the counter records
+exactly six scalar products. This verifies caller context reaches every term of
+the source contraction without teaching a misleading meaning for `*`.
 
 Each view contains an opaque managed backing handle. Source records, returned
 aliases and closure captures retain that allocation automatically; local owners

@@ -1,7 +1,32 @@
 # Reflection receives an explicit callable with its captured context.
 # Selection analysis never executes the callback or checks its result type.
 export reflect, analyze, returnType
+export TypeKind, typeKind, typeEquality, successType, errorSet, finiteErrorSet, isError
+export RuntimeType
 
 reflect(f) = zig{ jpp.reflectCallable(@TypeOf(f)) }
 analyze(f, args) = zig{ jpp.analyzeCallable(@TypeOf(f), @TypeOf(args)) }
 returnType(f, args)::type = zig{ jpp.ApplyRet(@TypeOf(f), @TypeOf(args)) }
+
+# Type facts are explicit static values. Project .Value when source dispatch
+# needs the fact; ordinary boolean expressions still produce runtime data.
+TypeKind = zig{ std.builtin.TypeId }
+typeKind(T::type)::type = zig{ jpp.Constant(std.meta.activeTag(@typeInfo(T))) }
+typeEquality(left::type, right::type)::type = zig{ jpp.Constant(left == right) }
+successType(R::type)::type = zig{ @typeInfo(R).error_union.payload }
+errorSet(R::type)::type = zig{ @typeInfo(R).error_union.error_set }
+finiteErrorSet(E::type)::type = zig{ jpp.Constant(@typeInfo(E).error_set != null) }
+isError(T::type)::bool = errorKind(typeKind(T).Value)
+errorKind(TypeKind.error_set) = true
+errorKind(kind::TypeKind) = false
+
+# Exclude inherently compile-time kinds; native layout checks still validate aggregates.
+RuntimeType(T::type)::bool = runtimeKind(typeKind(T).Value)
+runtimeKind(TypeKind.type) = false
+runtimeKind(TypeKind.comptime_int) = false
+runtimeKind(TypeKind.comptime_float) = false
+runtimeKind(TypeKind.enum_literal) = false
+runtimeKind(TypeKind.fn) = false
+runtimeKind(TypeKind.opaque) = false
+runtimeKind(TypeKind.noreturn) = false
+runtimeKind(kind::TypeKind) = true

@@ -15,17 +15,17 @@ Wide(T::type)::bool = zig{
     }
 }
 
-pick(::T) where T <: Signed = 1
-pick(::T) where T <: Signed, T <: Wide = 2
+pick(::T) where T <: Signed = "signed"
+pick(::T) where T <: Signed, T <: Wide = "wide signed"
 
-flipped(::T) where T <: Signed = 1
-flipped(::T) where T <: Wide, T <: Signed = 2
+flipped(::T) where T <: Signed = "signed"
+flipped(::T) where T <: Wide, T <: Signed = "wide signed"
 
-byType(T::type) where T <: Signed = 1
-byType(T::type) where T <: Signed, T <: Wide = 2
+byType(T::type) where T <: Signed = "signed"
+byType(T::type) where T <: Signed, T <: Wide = "wide signed"
 
 main() = {
-    check("conjunction on explicit type values", byType(int64), 2)
-    check("conjunction refines its first gate", pick(1), 2)
-    check("conjunction refines its second gate", flipped(1), 2)
+    check("conjunction on explicit type values", byType(int64), "wide signed")
+    check("conjunction refines its first gate", pick(1), "wide signed")
+    check("conjunction refines its second gate", flipped(1), "wide signed")
 }

@@ -2,13 +2,20 @@ using Base
 using arrays
 using storage
 
-# Each scalar product contributes one extra unit in this caller's context.
+# Instrument the selected scalar method without changing multiplication.
+Products = zig{ struct { pub var count: i64 = 0; } }
 export *
-*(left::float64, right::float64)::float64 = zig{ left * right + 1.0 }
+*(left::float64, right::float64) = countedProduct(Products, left, right)
+countedProduct(S::type, left::float64, right::float64)::float64 = zig{ blk: {
+    S.count += 1;
+    break :blk left * right;
+} }
+products() = productCount(Products)
+productCount(S::type)::int64 = zig{ S.count }
 
 inspect(y<:Vector) = {
-    check("caller scalar product reaches the first source contraction", at(y, 0), 17.0)
-    check("caller scalar product reaches the second source contraction", at(y, 1), 35.0)
+    check("instrumented product preserves the first coordinate", at(y, 0), 14.0)
+    check("instrumented product preserves the second coordinate", at(y, 1), 32.0)
 }
 inspect(failure::ArrayError) = check("caller-policy product allocated successfully", false, true)
 
@@ -17,6 +24,7 @@ exercise() = {
     x = vector(1.0, 2.0, 3.0)
     y = A * x
     inspect(y)
+    check("caller multiplication executes once per contraction term", products(), 6)
 }
 main() = {
     exercise()

@@ -1,0 +1,59 @@
+using Base.Reflection
+using Base.Test
+
+Failure = zig{ error{ Stopped, Empty } }
+OtherFailure = zig{ error{ Other } }
+Outcome = zig{ error{ Stopped, Empty }!i64 }
+OpenFailure = zig{ anyerror }
+InnerResult = zig{ error{ Inner }!i64 }
+NestedResult = zig{ error{ Outer }!(error{ Inner }!i64) }
+StoredError = zig{ error{ Stored } }
+Counter = zig{ struct { pub var calls: i64 = 0; } }
+
+staticField(pack)::bool = zig{ @typeInfo(@TypeOf(pack)).@"struct".fields[0].is_comptime }
+selectType(true, Left::type, Right::type)::type = Left
+selectType(false, Left::type, Right::type)::type = Right
+integerKind(TypeKind.int)::type = int64
+integerKind(kind::TypeKind)::type = float64
+initialize(index::int64)::int64 = zig{ blk: {
+    const C = jpp.requireType(STATIC, "Counter");
+    C.calls += 1;
+    break :blk index;
+} }
+calls()::int64 = zig{ jpp.requireType(STATIC, "Counter").calls }
+stored(index::int64) = StoredError.Stored
+keep(f) = f
+
+main() = {
+    check("kind preserves the native type tag", typeKind(int64).Value, TypeKind.int)
+    check("type itself has its own kind", typeKind(type).Value, TypeKind.type)
+    check("error union kind differs from error set", typeKind(Outcome).Value, TypeKind.error_union)
+    check("error set has its native kind", typeKind(Failure).Value, TypeKind.error_set)
+    check("kind fact stays static in a pack", staticField((typeKind(int64).Value,)), true)
+    check("same type fact stays static in a pack", staticField((typeEquality(int64, int64).Value,)), true)
+    check("ordinary bool data remains runtime", staticField((true,)), false)
+    check("same native type compares true", typeEquality(int64, int64).Value, true)
+    check("different widths remain distinct", typeEquality(int32, int64).Value, false)
+    check("different error sets remain distinct", typeEquality(Failure, OtherFailure).Value, false)
+    check("static bool selects a returned type", selectType(typeEquality(int32, int64).Value, int32, int64), int64)
+    check("static kind selects a returned type", integerKind(typeKind(int64).Value), int64)
+    check("success type preserves payload identity", successType(Outcome), int64)
+    check("error set preserves finite native identity", errorSet(Outcome), Failure)
+    check("nested success unwraps exactly one layer", successType(NestedResult), InnerResult)
+    check("declared finite errors are finite", finiteErrorSet(Failure).Value, true)
+    check("open errors remain distinguishable", finiteErrorSet(OpenFailure).Value, false)
+    check("finite error fact stays static in a pack", staticField((finiteErrorSet(Failure).Value,)), true)
+    check("error predicate accepts a set", isError(Failure), true)
+    check("error predicate declines a union", isError(Outcome), false)
+    check("error predicate declines a scalar", isError(int64), false)
+    check("fact query returns an explicit type", returnType(typeKind, (int64,)), type)
+    check("error predicate retains ordinary bool result", returnType(isError, (Failure,)), bool)
+    check("result typing reports initializer scalar", returnType(initialize, (0,)), int64)
+    check("result typing does not run initializer", calls(), 0)
+    callback = keep() do index { initialize(index) }
+    check("result typing follows source callbacks", returnType(callback, (0,)), int64)
+    check("callback result typing has no effects", calls(), 0)
+    check("exact error-valued result remains data", typeEquality(returnType(stored, (0,)), StoredError).Value, true)
+    check("explicit invocation still executes", callback(7), 7)
+    check("only invocation changed the counter", calls(), 1)
+}

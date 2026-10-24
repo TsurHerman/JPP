@@ -3,9 +3,9 @@ using Base.Iteration
 using fixture
 using receiver
 
-export policy
-policy(index<:Any) = index + 1
-next(total::int64, index::int64) = total + policy(index)
+export weight
+weight(index<:Any) = index + 1
+next(total::int64, index::int64) = total + weight(index)
 successful(::nothing) = true
 successful(Failure.Stopped) = false
 
@@ -74,7 +74,7 @@ main() = {
     }
     check("fold applies runtime closure captures", closureResult.state, 24)
     throughReceiver = run(next, 3, 0)
-    check("callback retains creator policy through another receiver", throughReceiver.state, 6)
+    check("callback retains increasing weights through a unit-weight receiver", throughReceiver.state, 6)
     reset()
     ownedSuccess()
     check("successful returned state releases at consumer exit", live(), 0)

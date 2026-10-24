@@ -1,5 +1,5 @@
-allUrgent(levels)::bool = zig{ @typeInfo(@TypeOf(levels)).@"struct".fields.len > 0 }
+hasLevels(levels)::bool = zig{ @typeInfo(@TypeOf(levels)).@"struct".fields.len > 0 }
 
-label(levels...) where allUrgent(levels) = "ATTENTION"
+label(levels...) where hasLevels(levels) = "nonempty"
 
 main() = 0

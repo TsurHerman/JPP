@@ -16,8 +16,8 @@ inner binary reader through the dwarf facade and exercise module. Other choices
 retain their original behavior, and the base program has no policy.
 
 The reader, byte slices and allocation are foreign Zig fixture details, not a jpp
-ownership or collection model. Native error unions are forwarded intact; general
-jpp error handling remains unbuilt.
+ownership or collection model. Finite native errors retain their identities through
+source dispatch; dispatch does not imply error propagation or early return.
 
 Code-generation inspection (2026-09-20, Zig 0.16, aarch64-macos, ReleaseFast):
 an exported probe calling this generated module with two runtime selectors retains

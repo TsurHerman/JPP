@@ -5,11 +5,11 @@ using Base.Any
 using preds
 export kind, tiny, utiny
 
-kind(<:Any) = 0
-kind(::T) where T <: Numeric = 1
-kind(::T) where T <: Small = 2
-kind(::T) where T <: Signed = 3
-kind(::T) where T <: SmallSigned = 4
+kind(<:Any) = "other"
+kind(::T) where T <: Numeric = "numeric"
+kind(::T) where T <: Small = "small"
+kind(::T) where T <: Signed = "signed"
+kind(::T) where T <: SmallSigned = "small signed"
 
 # literals are int64/float64, so reach the narrow widths through ground
 tiny()::int16 = zig{ 3 }

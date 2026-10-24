@@ -30,8 +30,8 @@ Promises:
   source imports, the facade, type computation and recursive calls.
 
 The fixture is limited to 8192 output bytes, valid input, and std's safety-mode
-nesting limit. It stores the first output error in writer state; general error
-syntax is unbuilt. Payload snapshots retain references into the parsed document,
+nesting limit. This fixture stores the first output error in writer state rather
+than returning it through the traversal. Payload snapshots retain references into the parsed document,
 which remains alive until rendering ends. This case does not promise bounded
 stack consumption for arbitrary document depth/length or replace std.json.
 

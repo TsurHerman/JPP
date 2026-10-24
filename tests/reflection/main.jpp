@@ -23,6 +23,7 @@ runtimeBias() = zig{ @as(i64, 7) }
 runtimeChoice() = makeChoice(Choice)
 makeChoice(T::type) = zig{ @as(T, .left) }
 located(info)::bool = zig{ info.source.file.len > 0 and info.source.line > 0 and info.source.column > 0 }
+laterContext(info)::bool = zig{ info.context_position > 0 }
 capturedType(info)::type = zig{ info.captures.@"0".StaticValue.?.Value }
 
 main() = {
@@ -61,6 +62,8 @@ main() = {
     check("specificity keeps the exact maximum", wordAnalysis.candidates.1.maximal, true)
     check("bare candidate loses pointwise", wordAnalysis.candidates.0.maximal, false)
     check("candidate declaration has source", located(wordAnalysis.candidates.1), true)
+    check("method inventory and analysis share context positions", wordAnalysis.candidates.2.context_position, wordInfo.methods.2.context_position)
+    check("the later provider follows the creation module", laterContext(wordAnalysis.candidates.2), true)
     check("bound word uses the same winner", wordValue(8), 8)
     check("word return typing is separate", returnType(wordValue, (3,)), int64)
     elsewhere = inspectElsewhere(wordValue, (3,))

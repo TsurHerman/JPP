@@ -3741,6 +3741,22 @@ test "enum demand handles rest patterns and known mismatches" {
 }
 
 test "nested enum table preserves named coordinates, static fields, and rest binding" {
+    const ReadAnswer = struct {
+        pub fn Ret(comptime B: type) type {
+            const Extras = @FieldType(B, "extras");
+            if (!@hasField(Extras, "T")) @compileError("named rest lost its type field");
+            for (@typeInfo(Extras).@"struct".fields) |field| {
+                if (std.mem.eql(u8, field.name, "T") and !field.is_comptime)
+                    @compileError("named rest lost its static type field");
+            }
+            if (@field(@as(Extras, undefined), "T") != i64)
+                @compileError("named rest changed its captured type");
+            return i64;
+        }
+        pub fn run(bound: anytype) i64 {
+            return bound.extras.answer;
+        }
+    };
     const M = struct {
         pub const choose = MultiMethod("choose", &.{
             .{ .name = "choose", .signature = &.{
@@ -3752,7 +3768,7 @@ test "nested enum table preserves named coordinates, static fields, and rest bin
                 .{ .name = "first", .qual = .{ .enum_value = EnumValue(bridge_mode.raw) } },
                 .{ .name = "second", .section = .named, .qual = .{ .enum_value = EnumValue(bridge_mode.text) } },
                 .{ .name = "extras", .section = .named, .rest = true, .qual = .bare },
-            }, .body = .{ .ops = .{ .ops = &.{.{ .kind = .project, .args = &.{.{ .param = 2 }}, .field = "answer" }}, .result = .{ .local = 0 } } } },
+            }, .body = .{ .ground = ReadAnswer } },
         });
     };
     var a = bridge_mode.raw;
@@ -3762,7 +3778,7 @@ test "nested enum table preserves named coordinates, static fields, and rest bin
     b = .raw;
     try std.testing.expectEqual(1, call(.{M}, "choose", .{ .@"0" = a, .T = i64, .answer = @as(i64, 42), .second = b }));
     a = .text;
-    try std.testing.expectEqual(1, call(.{M}, "choose", .{ .@"0" = a, .second = b, .answer = @as(i64, 42) }));
+    try std.testing.expectEqual(1, call(.{M}, "choose", .{ .@"0" = a, .second = b, .answer = @as(i64, 42), .T = i64 }));
 }
 
 test "tagged union refinement preserves owner, same-type tags, and static payloads" {
@@ -4187,14 +4203,16 @@ fn GroundAdd(comptime T: type) type {
     };
 }
 
-fn GroundPlus100(comptime T: type) type {
+fn GroundAuditedAdd(comptime T: type) type {
     return struct {
+        pub var calls: usize = 0;
         pub fn Ret(comptime B: type) type {
             _ = B;
             return T;
         }
         pub fn run(bound: anytype) T {
-            return @field(bound, "a") + @field(bound, "b") + 100;
+            calls += 1;
+            return @field(bound, "a") +% @field(bound, "b");
         }
     };
 }
@@ -4253,7 +4271,7 @@ test "collapse: an inert caller converges to the library's own instance" {
                 .{ .name = "a", .qual = .{ .exact = i64 } },
                 .{ .name = "b", .qual = .{ .exact = i64 } },
             },
-            .body = .{ .ground = GroundPlus100(i64) },
+            .body = .{ .ground = GroundAuditedAdd(i64) },
         }});
     };
     const shadowed = canon(.{ shadow, t_ints, t_lib }, "double");
@@ -4261,29 +4279,45 @@ test "collapse: an inert caller converges to the library's own instance" {
 }
 
 test "delegation: M.f picks M's method, the body speaks the caller's language" {
+    const AuditDouble = struct {
+        pub var calls: usize = 0;
+        pub fn Ret(comptime _: type) type {
+            return i64;
+        }
+        pub fn run(bound: anytype) i64 {
+            calls += 1;
+            return bound.x *% 2;
+        }
+    };
     const my_double = struct {
         pub const double = MultiMethod("double", &.{.{
             .name = "double",
             .signature = &.{.{ .name = "x", .qual = .{ .exact = i64 } }},
-            .body = .{ .ground = GroundConst(0) },
+            .body = .{ .ground = AuditDouble },
         }});
     };
-    const plus100 = struct {
+    const audited_add = struct {
         pub const @"+" = MultiMethod("+", &.{.{
             .name = "+",
             .signature = &.{
                 .{ .name = "a", .qual = .{ .exact = i64 } },
                 .{ .name = "b", .qual = .{ .exact = i64 } },
             },
-            .body = .{ .ground = GroundPlus100(i64) },
+            .body = .{ .ground = GroundAuditedAdd(i64) },
         }});
     };
-    const CALLER = .{ my_double, plus100, t_ints, t_lib };
+    const CALLER = .{ my_double, audited_add, t_ints, t_lib };
 
     var n: i64 = 21;
     n += 0;
-    try std.testing.expectEqual(@as(i64, 0), call(CALLER, "double", .{n}));
-    try std.testing.expectEqual(@as(i64, 142), delegate(.{ t_ints, t_lib }, CALLER, "double", .{n}));
+    AuditDouble.calls = 0;
+    GroundAuditedAdd(i64).calls = 0;
+    try std.testing.expectEqual(@as(i64, 42), call(CALLER, "double", .{n}));
+    try std.testing.expectEqual(@as(usize, 1), AuditDouble.calls);
+    try std.testing.expectEqual(@as(usize, 0), GroundAuditedAdd(i64).calls);
+    try std.testing.expectEqual(@as(i64, 42), delegate(.{ t_ints, t_lib }, CALLER, "double", .{n}));
+    try std.testing.expectEqual(@as(usize, 1), AuditDouble.calls);
+    try std.testing.expectEqual(@as(usize, 1), GroundAuditedAdd(i64).calls);
 }
 
 test "specificity ladder: exact > pred > bare, all three rungs" {
@@ -4867,7 +4901,9 @@ test "callable type demand follows arguments and captured enums without entry di
 }
 
 test "callable membership rejects malformed metadata without inspecting its body" {
-    const definition = ClosureDef{ .id = "metadata-lookalike", .signature = &.{}, .body = .{ .ops = &.{}, .result = .{ .lit_i = 0 } } };
+    // Membership checks the callable representation. Typing this body would
+    // fail because its execution context deliberately has no such word.
+    const definition = ClosureDef{ .id = "metadata-lookalike", .signature = &.{}, .body = .{ .ops = &.{.{ .callee = "undeclaredBodyDependency", .args = &.{} }}, .result = .{ .local = 0 } } };
     const ScalarCapture = struct {
         pub const closure_definition: *const ClosureDef = &definition;
         pub const captured_context = .{};

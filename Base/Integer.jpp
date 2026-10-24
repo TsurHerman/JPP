@@ -1,0 +1,3 @@
+# Native integer types share one dispatch predicate, independent of width.
+export Integer
+Integer(T::type)::bool = zig{ @typeInfo(T) == .int }

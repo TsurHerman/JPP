@@ -4,7 +4,7 @@
 using preds
 export category, <:
 
-category(::T) where T <: Integer = 1
-category(::T) where T <: Signed = 2
+category(::T) where T <: Integer = "integer"
+category(::T) where T <: Signed = "signed"
 
 <:(Signed, Integer) = true

@@ -2,6 +2,6 @@ using facade
 using Base.Test
 
 main() = {
-    check("fallback behind three import boundaries", probe(7), 7)
+    check("fallback behind three import boundaries", probe(7), "base")
     check("dependency discovery does not import deeper methods", surface(7), 7)
 }

@@ -4,5 +4,5 @@ using second
 using Base.Test
 
 main() = {
-    check("first leads: tag answers 1", tag(0), 1)
+    check("first import selects its own provider", tag(0), "first")
 }

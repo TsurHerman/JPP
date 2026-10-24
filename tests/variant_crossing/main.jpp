@@ -1,30 +1,21 @@
 using Base
-export shipmentType, Express, Standard, Shipment
 
-shipmentType()::type = zig{
+ShipmentData = zig{
     union(enum) {
         express: i64,
         standard: i64,
     }
 }
 
-shipment(S::type, express::bool)::S = zig{
+shipment(express::bool)::ShipmentData = zig{
     if (express) .{ .express = 7 } else .{ .standard = 9 }
 }
 
-Express(T::type) = isExpress(T, shipmentType())
-
-Standard(T::type) = isStandard(T, shipmentType())
-
-Shipment(T::type) = inFamily(T, shipmentType())
+Express(T::type) = isExpress(T, ShipmentData)
 
 isExpress(T::type, Owner::type)::bool = zig{ jpp.isVariant(T, Owner, .express) }
-
-isStandard(T::type, Owner::type)::bool = zig{ jpp.isVariant(T, Owner, .standard) }
-
-inFamily(T::type, Owner::type)::bool = zig{ jpp.isVariantOf(T, Owner) }
 
 quote(value<:Express, n) = value.payload + n
 quote(value, n::int64) = value.payload
 
-main() = quote(shipment(shipmentType(), true), 1)
+main() = quote(shipment(true), 1)

@@ -10,7 +10,7 @@ IntegerAlias = Integer
 
 twice(x) = x + x
 transform(x) = adjust(x)
-adjust(x<:Any) = 10
+adjust(x<:Any) = x + x
 <(left::int64, right::int64)::bool = zig{ left < right }
 
 Integer(T::type)::bool = zig{ @typeInfo(T) == .int }
@@ -56,22 +56,22 @@ main() = {
 
     local = transform
     other = fromMaker()
-    check("local binding captures its use-site context", local(3), 10)
-    check("returned reference captures the maker context", other(3), 100)
-    check("calls inside selected method use captured context", throughMaker(local, 3), 10)
-    check("generic forwarding retains the captured reference", identity(other)(3), 100)
+    check("local binding captures its use-site context", local(3), 6)
+    check("returned reference captures the maker context", other(3), 4)
+    check("calls inside selected method use captured context", throughMaker(local, 3), 6)
+    check("generic forwarding retains the captured reference", identity(other)(3), 4)
     holder = (; action = other)
-    check("pack storage retains the captured reference", holder.action(3), 100)
+    check("pack storage retains the captured reference", holder.action(3), 4)
     check("different contexts retain one canonical identity", same(local, other), true)
-    check("exact pattern retains the supplied reference context", invokeExact(other, 3), 100)
-    check("exact pattern recognizes a local reference", invokeExact(local, 3), 10)
+    check("exact pattern retains the supplied reference context", invokeExact(other, 3), 4)
+    check("exact pattern recognizes a local reference", invokeExact(local, 3), 6)
     check("another word takes the ordinary fallback", invokeExact(twice, 3), 3)
     check("repeated exact word patterns compare identity", sameFamily(local, other), true)
     check("repeated exact patterns reject a different word", sameFamily(local, twice), false)
 
-    check("module alias becomes callable at use", applyOne(Alias, 3), 10)
+    check("module alias becomes callable at use", applyOne(Alias, 3), 6)
     check("module alias has the same canonical identity", same(Alias, other), true)
-    check("alias exact pattern retains supplied context", invokeAlias(other, 3), 100)
+    check("alias exact pattern retains supplied context", invokeAlias(other, 3), 4)
     check("predicate alias is callable", applyOne(IntegerAlias, int64), true)
 
     localInfo = reflect(local)

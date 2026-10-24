@@ -15,3 +15,6 @@ not invoke it.
 The tests cover 10,000 runtime steps, sequential evaluation, empty ranges,
 fallible prefixes, runtime captures, receiving-module isolation, managed state
 replacement, and owned-state return on both success and failure.
+
+The creator weights steps by `index + 1`; the receiving module normally assigns
+unit weight. The passed callback retains the creator's rule and sums `1+2+3`.

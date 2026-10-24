@@ -1,4 +1,4 @@
 # same signature, same rank as base's tag — pure positional shadowing
 export tag
 
-tag(::int64) = 99
+tag(::int64) = "loud"

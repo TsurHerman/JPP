@@ -1,2 +1,3 @@
-export policy
-policy(index::int64) = 100
+export weight
+# The receiver normally gives every step equal weight.
+weight(index::int64) = 1

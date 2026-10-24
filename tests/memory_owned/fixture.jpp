@@ -2,7 +2,7 @@ using Base.Memory
 
 export Handle, InitError, make, payload, defaultAllocator, alternateAllocator
 export created, freed, live, calls, callTrace, dropTrace, prepare, mark, shouldFail
-export defaults, sameType, finish
+export defaults, finish
 
 State = zig{ struct {
     pub var allocator: std.heap.DebugAllocator(.{}) = .init;
@@ -39,7 +39,6 @@ makeIn(S::type, value::int64) = zig{ blk: {
     break :blk jpp.owned(handle);
 } }
 payload(handle::Handle)::int64 = zig{ jpp.managedValue(handle).* }
-sameType(A::type, B::type)::bool = zig{ A == B }
 
 prepare(index::int64) = prepareState(State, index)
 prepareState(S::type, index::int64)::nothing = zig{ {

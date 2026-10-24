@@ -257,8 +257,7 @@ allocators and finalizer counts verify storage and owned contents are released.
 `memory_element_type`, `memory_write_type`, `memory_write_ambiguous_error` and
 `memory_scoped_escape` reject invalid callback results, non-runtime elements,
 unsupported open failures, element conversion, ambiguous nested error layers and
-escaped scoped dependencies. `memory_policy` checks public overrides remain
-usable while private storage bounds, traversal and lifetime invariants hold.
+escaped scoped dependencies.
 Construction, rollback and finalization are source algorithms using the generic
 bounded fold; native leaves supply allocation and checked slot operations.
 Postfix `[]` dispatch is ratified but unbuilt; array construction and
@@ -440,6 +439,13 @@ Each case's test.md specifies the exact positive or negative boundary.
 
 The build regenerates trees and reruns negative compilation checks; cached
 process results must not conceal edits to source cases or the copied machinery.
+
+Shared foundations used by Memory have separate cases: `integer` checks ordinary
+arithmetic, wraparound and comparisons across signed and unsigned widths;
+`reflection_types` checks static type facts without executing callbacks;
+`value_operations` checks explicit runtime staging and the nothing value;
+`value_runtime_type` and `value_runtime_comptime` reject values without a
+runtime representation or chosen integer width.
 
 ## Where machinery tests live
 

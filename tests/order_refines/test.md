@@ -9,16 +9,16 @@ integer types. Neither contains the other:
 | int8 | no | yes |
 | int64 | yes | yes |
 
-The two `category` methods return markers identifying their rule:
+The two `category` methods name their selected classification:
 
 ```jpp
-category(<:Wide) = 1
-category(<:Signed) = 2
+category(<:Wide) = "wide"
+category(<:Signed) = "signed"
 ```
 
 For the int64 input `1`, both match at the same predicate rank. The program
 must state which has priority. `wide_wins.jpp` imports `<:(Wide, Signed) = true`
-and gets 1. `signed_wins.jpp` imports the opposite edge and gets 2. The library
+and gets `"wide"`. `signed_wins.jpp` imports the opposite edge and gets `"signed"`. The library
 methods and the input are identical in both contexts.
 
 These edges express the caller's priority, not a proved containment. Each order

@@ -1,3 +1,3 @@
 export underscored
 
-underscored() = 9
+underscored() = "a_b"

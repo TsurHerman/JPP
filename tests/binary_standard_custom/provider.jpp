@@ -1,6 +1,16 @@
 @defineInfix(+, 30, right)
 @defineInfix(*, 20)
-export +, *
+export +, *, additionInputs
 
-+(a::int64, b::int64)::int64 = zig{ a * 10 + b }
-*(a::int64, b::int64)::int64 = zig{ a * b }
+Trace = zig{ struct { pub var left: i64 = 0; pub var right: i64 = 0; } }
++(a::int64, b::int64)::int64 = zig{ blk: {
+    const T = jpp.requireType(STATIC, "Trace");
+    T.left = a;
+    T.right = b;
+    break :blk a +% b;
+} }
+*(a::int64, b::int64)::int64 = zig{ a *% b }
+additionInputs() = zig{ blk: {
+    const T = jpp.requireType(STATIC, "Trace");
+    break :blk .{ .left = T.left, .right = T.right };
+} }

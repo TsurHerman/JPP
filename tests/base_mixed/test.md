@@ -1,4 +1,4 @@
 # base_mixed
 
-The initial Base supplies exact same-type int64 and float64 methods. Mixed
-arithmetic still needs the unbuilt promotion library; binding must not cast.
+Base scalar arithmetic requires matching input types. Mixing int64 and float64
+still needs an explicit promotion policy; binding must not cast.

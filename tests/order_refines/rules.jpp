@@ -5,5 +5,5 @@
 using preds
 export category
 
-category(<:Wide) = 1
-category(<:Signed) = 2
+category(<:Wide) = "wide"
+category(<:Signed) = "signed"

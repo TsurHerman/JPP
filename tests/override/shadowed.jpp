@@ -7,6 +7,6 @@ using lib
 using Base.Test
 
 main() = {
-    check("loud leads: tag answers 99", tag(21), 99)
-    check("shadow reaches inside lib", probe(21), 99)
+    check("loud leads: tag selects loud", tag(21), "loud")
+    check("shadow reaches inside lib", probe(21), "loud")
 }

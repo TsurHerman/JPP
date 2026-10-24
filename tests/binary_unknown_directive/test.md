@@ -1,4 +1,5 @@
-# The declaration is not a general macro system
+# Unknown directives are rejected
 
-An unrecognized `@` directive is rejected explicitly. Adding binary-word
-declarations does not introduce arbitrary macro definitions or unary syntax.
+`@defineUnaryKeyword` is not a supported header declaration and is rejected
+explicitly. Supported declarations have defined grammar; ordinary `@name(...)`
+macro invocations instead require a visible macro registration.

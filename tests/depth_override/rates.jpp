@@ -1,0 +1,4 @@
+export deliveryFee
+
+# Flat delivery charge in cents.
+deliveryFee() = 500

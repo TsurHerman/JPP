@@ -2,12 +2,12 @@ using Base
 using arrays
 using storage
 
-status(value<:Matrix) = 0
-status(value<:Vector) = 0
-status(ShapeMismatch) = 1
-status(OutOfMemory) = 2
-status(InvalidSize) = 3
-status(AliasOverlap) = 4
+status(value<:Matrix) = "ok"
+status(value<:Vector) = "ok"
+status(ShapeMismatch) = "ShapeMismatch"
+status(OutOfMemory) = "OutOfMemory"
+status(InvalidSize) = "InvalidSize"
+status(AliasOverlap) = "AliasOverlap"
 
 expectPair(y<:Vector, firstValue, secondValue) = {
     check("returned vector first value", at(y, 0), firstValue)
@@ -59,19 +59,19 @@ inspectViews(failure::ArrayError) = check("shared views allocated successfully",
 reuse(out<:Vector, a<:Matrix, x<:Vector) = {
     expectPair(matvecInto(out, a, x), 14.0, 32.0)
     expectPair(matvecInto(out, a, broadcast(x)), 6.0, 15.0)
-    check("writable broadcast output is rejected", status(matvecInto(broadcast(out), a, x)), 4)
+    check("writable broadcast output is rejected", status(matvecInto(broadcast(out), a, x)), "AliasOverlap")
     check("rejected aliasing output remains unchanged", at(out, 1), 15.0)
-    check("existing output length is checked before aliasing or writes", status(matvecInto(row(a, 0), a, x)), 1)
+    check("existing output length is checked before aliasing or writes", status(matvecInto(row(a, 0), a, x)), "ShapeMismatch")
 }
 reuse(out<:Any, a<:Any, x<:Any) = check("reuse inputs allocated successfully", false, true)
 aliasCase(a<:Matrix, x<:Vector) = {
-    check("output sharing matrix allocation is rejected", status(matvecInto(row(a, 0), a, x)), 4)
+    check("output sharing matrix allocation is rejected", status(matvecInto(row(a, 0), a, x)), "AliasOverlap")
     check("alias rejection precedes writes", at(a, 0, 0), 1.0)
 }
 aliasCase(a<:Any, x<:Any) = check("alias test inputs allocated successfully", false, true)
 mismatch(a<:Matrix, x<:Vector) = {
     before = attempts()
-    check("shape mismatch is returned", status(a * x), 1)
+    check("shape mismatch is returned", status(a * x), "ShapeMismatch")
     check("shape mismatch occurs before allocation", attempts(), before)
 }
 mismatch(a<:Any, x<:Any) = check("mismatch test inputs allocated successfully", false, true)
@@ -84,13 +84,13 @@ readTicks(T::type)::int64 = zig{ T.calls }
 failureCase(a<:Matrix, x<:Vector) = {
     before = allocations()
     failAllocation(true)
-    check("product preserves allocation error", status(a * x), 2)
-    check("generator preserves allocation error", status(generateVector(4) do i { tick(); asFloat(i) }), 2)
+    check("product preserves allocation error", status(a * x), "OutOfMemory")
+    check("generator preserves allocation error", status(generateVector(4) do i { tick(); asFloat(i) }), "OutOfMemory")
     check("failed allocation runs no generator callback", ticks(), 0)
     check("failed allocation creates no managed owner", allocations(), before)
     failAllocation(false)
-    check("two error operands have explicit forwarding", status(OutOfMemory * ShapeMismatch), 2)
-    check("named matvec also forwards two errors explicitly", status(matvec(OutOfMemory, ShapeMismatch)), 2)
+    check("two error operands have explicit forwarding", status(OutOfMemory * ShapeMismatch), "OutOfMemory")
+    check("named matvec also forwards two errors explicitly", status(matvec(OutOfMemory, ShapeMismatch)), "OutOfMemory")
 }
 failureCase(a<:Any, x<:Any) = check("failure test inputs allocated successfully", false, true)
 
@@ -120,10 +120,10 @@ exercise() = {
     aliasCase(matrix((1.0, 2.0), (3.0, 4.0)), vector(1.0, 2.0))
     mismatch(matrix((1.0, 2.0, 3.0), (4.0, 5.0, 6.0)), vector(1.0, 2.0))
     before = attempts()
-    check("ragged literal rows are rejected", status(matrix((1.0, 2.0), (3.0,))), 1)
+    check("ragged literal rows are rejected", status(matrix((1.0, 2.0), (3.0,))), "ShapeMismatch")
     check("ragged rows do not allocate", attempts(), before)
-    check("negative dimensions are ordinary errors", status(generateVector(0 - 1) do i<:Any { 0.0 }), 3)
-    check("shape multiplication overflow is an ordinary error", status(generateMatrix(9223372036854775807, 2) do i<:Any, j<:Any { 0.0 }), 3)
+    check("negative dimensions are ordinary errors", status(generateVector(0 - 1) do i<:Any { 0.0 }), "InvalidSize")
+    check("shape multiplication overflow is an ordinary error", status(generateMatrix(9223372036854775807, 2) do i<:Any, j<:Any { 0.0 }), "InvalidSize")
     check("invalid dimensions never attempt allocation", attempts(), before)
     failureCase(matrix((1.0, 2.0), (3.0, 4.0)), vector(1.0, 2.0))
 }

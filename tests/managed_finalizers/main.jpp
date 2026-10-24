@@ -3,13 +3,13 @@ using bridge
 using Base
 
 keep(f) = f
-status(value<:Any) = 0
-status(Failure.OutOfMemory) = 1
+allocated(value<:Any) = true
+allocated(Failure.OutOfMemory) = false
 
 produce() = {
     captured = make(7)
     resource(30) do value {
-        record(disposalPolicy(value), number(captured))
+        record(value, number(captured), disposalPolicy(value))
     }
 }
 exerciseContext() = consume(produce)
@@ -17,7 +17,7 @@ exerciseContext() = consume(produce)
 sharedPayload() = {
     shared = make(41)
     resource(shared) do payload {
-        record(number(payload), number(shared))
+        record(number(payload), number(shared), disposalPolicy(payload))
     }
 }
 inspectShared(value) = {
@@ -31,10 +31,10 @@ exerciseShared() = inspectShared(sharedPayload())
 exerciseFailure() = {
     captured = make(9)
     payload = make(8)
-    callback = keep() do value { record(number(value), number(captured)) }
+    callback = keep() do value { record(number(value), number(captured), disposalPolicy(value)) }
     prepareFailure()
     before = finalizations()
-    check("header allocation failure is returned", status(failedResource(callback, payload)), 1)
+    check("header allocation failure is returned", allocated(failedResource(callback, payload)), false)
     check("the allocator actually rejected allocation", inducedFailure(), true)
     check("failed creation leaves its payload borrowed", number(payload), 8)
     check("failed creation leaves its callback capture borrowed", number(captured), 9)
@@ -44,7 +44,8 @@ exerciseFailure() = {
 
 main() = {
     exerciseContext()
-    check("finalizer uses its creation context", observedValue(), 130)
+    check("finalizer uses its creation context", observedPolicy(), "creator")
+    check("finalizer receives the resource's original payload", observedValue(), 30)
     check("finalizer reads its retained capture", observedCapture(), 7)
     check("finalizer runs once when the receiver exits", finalizations(), 1)
     check("finalizer captures release after the finalizer runs", live(), 0)

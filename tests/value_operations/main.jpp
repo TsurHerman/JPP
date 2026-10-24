@@ -1,0 +1,33 @@
+using Base.Value
+using Base.Test
+using Base.Reflection
+
+Known32 = zig{ @as(i32, 17) }
+Negative32 = zig{ @as(i32, -7) }
+KnownBool = true
+ZeroUnsigned32 = zig{ @as(u32, 0) }
+
+typeOf(value::T)::type where T = T
+staticField(pack)::bool = zig{ @typeInfo(@TypeOf(pack)).@"struct".fields[0].is_comptime }
+nonnegative(value::int32)::bool = zig{ value >= 0 }
+unsignedCase(false, value::int32)::uint32 = zig{ @as(u32, 0) }
+unsignedCase(true, value::int32)::uint32 = zig{ @intCast(value) }
+runtimeTypeWitness(T::type)::nothing where T <: RuntimeType = nothingValue()
+
+main() = {
+    check("the module integer starts static", staticField((Known32,)), true)
+    value = runtimeValue(Known32)
+    check("materialization preserves the value", value, Known32)
+    check("materialization preserves the integer width", typeOf(value), int32)
+    check("materialization produces a runtime pack field", staticField((value,)), false)
+    check("already runtime input remains data", staticField((runtimeValue(value),)), false)
+    check("boolean materialization preserves its type", typeOf(runtimeValue(KnownBool)), bool)
+    check("boolean materialization produces data", staticField((runtimeValue(KnownBool),)), false)
+    negative = runtimeValue(Negative32)
+    check("an untaken runtime branch does not cast the negative constant", unsignedCase(nonnegative(negative), negative), ZeroUnsigned32)
+    check("nothingValue has the nothing type", typeOf(nothingValue()), nothing)
+    check("runtime predicate accepts an integer", RuntimeType(int32), true)
+    check("runtime predicate accepts nothing", RuntimeType(nothing), true)
+    check("runtime predicate declines type values", RuntimeType(type), false)
+    check("runtime type gate accepts an explicit type argument", typeOf(runtimeTypeWitness(int32)), nothing)
+}

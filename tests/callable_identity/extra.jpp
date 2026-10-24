@@ -1,3 +1,4 @@
+using Base.Arithmetic
 export adjust
 
-adjust(::int64) = 100
+adjust(x::int64) = x + 1

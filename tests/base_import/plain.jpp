@@ -1,11 +1,13 @@
 using lib
 using Base
+using override
 
 minimum()::int64 = zig{ std.math.minInt(i64) }
 
 maximum()::int64 = zig{ std.math.maxInt(i64) }
 
 main() = {
+    resetAdditionCalls()
     check("Base integer addition", 2 + 3, 5)
     check("Base integer subtraction", 7 - 3, 4)
     check("Base integer multiplication", 6 * 7, 42)
@@ -19,4 +21,5 @@ main() = {
     check("integer multiplication wraps", maximum() * 2, 0 - 2)
     check("a library explicitly imports Base", double(21), 42)
     check("inherited Base keeps ordinary caller priority over deeper imports", report(5), 10)
+    check("audited provider call count", additionCalls(), 0)
 }

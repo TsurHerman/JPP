@@ -1,0 +1,6 @@
+using Base.Arithmetic
+using rates
+export deliveredTotal, goodsTotal
+
+goodsTotal(quantity::int64, unitPrice::int64) = quantity * unitPrice
+deliveredTotal(quantity::int64, unitPrice::int64) = goodsTotal(quantity, unitPrice) + deliveryFee()

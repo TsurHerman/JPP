@@ -13,8 +13,8 @@ export <:
 <:(Tiny, Numeric) = true
 ```
 
-That direct edge selects the Tiny method. `gap(itsy())` must return its marker,
-10, without changes to the library's methods or predicates.
+That direct edge selects the Tiny method. `gap(itsy())` must return `"tiny"`
+without changes to the library's methods or predicates.
 
 The promise is caller-authored ordering across module boundaries. The compiler
 still performs no transitive closure; the caller wrote the exact missing pair.

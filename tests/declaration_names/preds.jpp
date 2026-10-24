@@ -1,8 +1,8 @@
-export Signed, Wide
+export WideSigned, Wide
 
-Signed(T::type)::bool = zig{
+WideSigned(T::type)::bool = zig{
     switch (@typeInfo(T)) {
-        .int => |i| i.signedness == .signed,
+        .int => |i| i.signedness == .signed and i.bits >= 32,
         else => false,
     }
 }

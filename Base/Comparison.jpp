@@ -1,9 +1,17 @@
 # Ordered scalar comparisons are ordinary dispatching words.
+using Base.Integer
+using Base.Boolean
+using Base.Equality
 @defineInfix(<, 8)
 @defineInfix(>, 8)
-export <, >
+@defineInfix(<=, 8)
+@defineInfix(>=, 8)
+export <, >, <=, >=
 
-<(a::int64, b::int64)::bool = zig{ a < b }
->(a::int64, b::int64)::bool = zig{ a > b }
+<(a::T, b::T)::bool where T <: Integer = zig{ a < b }
+>(a::T, b::T)::bool where T <: Integer = zig{ a > b }
 <(a::float64, b::float64)::bool = zig{ a < b }
 >(a::float64, b::float64)::bool = zig{ a > b }
+
+<=(a, b) = a < b || a == b
+>=(a, b) = a > b || a == b

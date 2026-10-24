@@ -7,13 +7,12 @@ algebra remain separate layers.
 
 The regression cases cover replacement, returned views, allocation failure,
 partial construction, error-valued elements and scoped-borrow boundaries.
-`memory_policy` additionally checks that caller policies do not replace private
-storage invariants. Full validation uses `zig build test demo probes -j4 --summary all`.
+Full validation uses `zig build test demo probes -j4 --summary all`.
 
-Verified: 630/630 build steps and 96/96 machinery/probe tests, including all
-language cases and the demo. The four positive Memory cases pass 166 checks;
-bounded folding and source finalizers each add 23 checks, with rejection cases
-for invalid types, escaping captures and ambiguous error layers.
+The three positive Memory cases cover 152 checks; bounded folding and source
+finalizers each add 23 checks, with rejection cases for invalid types, escaping
+captures and ambiguous error layers. Shared integer operations, reflection facts
+and value staging have their own executable cases.
 
 The interface is explicitly imported with `using Base.Memory`. `Buffer` is an
 ordinary predicate identifying the library's native buffer/view representation.
@@ -104,7 +103,9 @@ Construction, publication, rollback, destruction order, initializer-result
 classification and range decisions are jpp methods. Their successful/error and
 true/false cases use ordinary dispatch. There is no native Memory algorithm.
 The Zig surface supplies individual type facts, representation constructors,
-allocation/free, scalar operations and checked slot access. Owned slot exchange
+allocation/free and checked slot access. Arithmetic and comparisons use the ordinary
+Base words; type facts come from `Base.Reflection`, and explicit runtime
+staging and the nothing value come from `Base.Value`. Owned slot exchange
 retains the replacement, installs it and transfers the previous value back to
 source; source cleanup then releases that previous value. Splitting this ownership
 transfer into unrelated borrowed operations would break the ownership contract.
@@ -114,18 +115,19 @@ Two reusable machinery operations support the source library:
 - `Base.Iteration.tryFoldRange(f, count, initial)` visits ascending indices with
   bounded traversal stack. Its result contains `state` and `status`. A finite
   callback failure stops the fold while preserving the last successful state,
-  which Memory uses as its initialized prefix. Memory calls the primitive through
-  a private leaf so an unrelated public fold overload cannot alter slot invariants.
+  which Memory uses as its initialized prefix. Memory imports this ordinary
+  library word directly.
 - `jpp.createManagedWith` retains a source finalizer and its creation context in
-  the ownership header. Memory supplies its source `destroy` word. Later release
+  the ownership header. Memory supplies its source `releaseStorage` word. Later release
   invokes that saved callable, then drops the payload and finalizer captures.
 
 Initializer facts are queried without executing the callback or allocating.
 The exact-result rule, finite-error rule and runtime-element rule are source
 dispatch decisions over those facts. Native static fact wrappers preserve staging
-so returning a type does not depend on a runtime decision. Private range and
-integer helpers protect storage invariants; `defaultAllocator` remains the
-deliberately caller-selected policy.
+so returning a type does not depend on a runtime decision. Bounds are checked
+before indexing or subtracting an origin. Memory uses the same arithmetic,
+comparisons and iteration words as other source code; it has no separate integer
+policy. `defaultAllocator` is likewise an ordinary dispatched allocation policy.
 
 This separation keeps library policy independent of its backend spelling.
 An LLVM backend would still need to implement these primitives and replace the

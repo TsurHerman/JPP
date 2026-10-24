@@ -6,17 +6,17 @@ keep(f) = f
 handles(count::int64) = buffer(Handle, count) do i { make(i + 10) }
 bufferOf(value::T, count::int64) where T = buffer(T, count) do i::int64 { value }
 
-status(value<:Buffer) = 0
-status(MemoryError.OutOfMemory) = 1
-status(MemoryError.InvalidSize) = 2
-status(InitError.Stopped) = 3
-status(MemoryError.InvalidRange) = 4
+outcome(value<:Buffer) = "ok"
+outcome(MemoryError.OutOfMemory) = "out of memory"
+outcome(MemoryError.InvalidSize) = "invalid size"
+outcome(InitError.Stopped) = "stopped"
+outcome(MemoryError.InvalidRange) = "invalid range"
 
 replaceFirst(b<:Buffer) = write(b, 0, make(99))
 selfReplace(b<:Buffer) = write(b, 1, read(b, 1))
 inspectReplacement(b<:Buffer) = {
     check("managed buffer has its runtime length", length(b), 3)
-    check("buffer preserves its declared element identity", sameType(elementType(b), Handle), true)
+    check("buffer preserves its declared element identity", elementType(b), Handle)
     before = freed()
     replaceFirst(b)
     check("overwrite releases the previous element", freed(), before + 1)
@@ -26,7 +26,7 @@ inspectReplacement(b<:Buffer) = {
     check("self replacement retains before dropping", payload(read(b, 1)), 11)
     check("self replacement destroys no element", freed(), before + 1)
 }
-inspectReplacement(failure::MemoryError) = check("replacement fixture allocated", status(failure), 0)
+inspectReplacement(failure::MemoryError) = check("replacement fixture allocated", outcome(failure), "ok")
 exerciseReplacement() = inspectReplacement(handles(3))
 
 returnedView() = sliceMiddle(handles(3))
@@ -36,24 +36,24 @@ inspectView(v<:Buffer) = {
     check("view outlives the buffer binding that made it", payload(read(v, 0)), 11)
     check("returned view has its own logical extent", length(v), 1)
     check("a view retains the entire owning allocation", live(), 3)
-    check("view retains its element identity", sameType(elementType(v), Handle), true)
-    check("negative view origin is rejected", status(view(v, 0 - 1, 1)), 4)
-    check("negative view length is rejected", status(view(v, 0, 0 - 1)), 4)
-    check("view cannot extend past its logical end", status(view(v, 0, 2)), 4)
-    check("view range cannot wrap its integer origin", status(view(v, 9223372036854775807, 1)), 4)
-    check("an empty view at the logical end is valid", status(view(v, 1, 0)), 0)
+    check("view retains its element identity", elementType(v), Handle)
+    check("negative view origin is rejected", outcome(view(v, 0 - 1, 1)), "invalid range")
+    check("negative view length is rejected", outcome(view(v, 0, 0 - 1)), "invalid range")
+    check("view cannot extend past its logical end", outcome(view(v, 0, 2)), "invalid range")
+    check("view range cannot wrap its integer origin", outcome(view(v, 9223372036854775807, 1)), "invalid range")
+    check("an empty view at the logical end is valid", outcome(view(v, 1, 0)), "ok")
 }
-inspectView(failure::MemoryError) = check("returned view allocated", status(failure), 0)
+inspectView(failure::MemoryError) = check("returned view allocated", outcome(failure), "ok")
 exerciseView() = inspectView(returnedView())
 
 inspectSharing(b<:Buffer) = shareThrough(view(b, 1, 1), b)
-inspectSharing(failure::MemoryError) = check("shared buffer allocated", status(failure), 0)
+inspectSharing(failure::MemoryError) = check("shared buffer allocated", outcome(failure), "ok")
 shareThrough(v<:Buffer, b<:Buffer) = {
     write(v, 0, make(81))
     check("view mutation is visible through its parent", payload(read(b, 1)), 81)
     check("view writes do not affect adjacent elements", payload(read(b, 2)), 12)
 }
-shareThrough(failure::MemoryError, b<:Buffer) = check("shared view constructed", status(failure), 0)
+shareThrough(failure::MemoryError, b<:Buffer) = check("shared view constructed", outcome(failure), "ok")
 exerciseSharing() = inspectSharing(handles(3))
 
 returnedRead() = readBeforeReplace(handles(3))
@@ -69,7 +69,7 @@ inspectRead(value::Handle) = {
     check("returned read survives destruction of its buffer", payload(value), 11)
     check("only the returned element remains alive", live(), 1)
 }
-inspectRead(failure::MemoryError) = check("returned read allocated", status(failure), 0)
+inspectRead(failure::MemoryError) = check("returned read allocated", outcome(failure), "ok")
 exerciseRead() = inspectRead(returnedRead())
 
 returnedReader() = captureBuffer(handles(3))
@@ -79,7 +79,7 @@ inspectReader(f<:Function) = {
     check("returned closure keeps its captured buffer alive", f(2), 12)
     check("captured buffer keeps all its elements alive", live(), 3)
 }
-inspectReader(failure::MemoryError) = check("captured buffer allocated", status(failure), 0)
+inspectReader(failure::MemoryError) = check("captured buffer allocated", outcome(failure), "ok")
 exerciseReader() = inspectReader(returnedReader())
 
 returnedRecords() = {
@@ -93,7 +93,7 @@ inspectRecords(b<:Buffer) = {
     check("duplicate record fields share one payload", payload(record.right), 21)
     check("repeated record initialization retains one shared payload", live(), 1)
 }
-inspectRecords(failure::MemoryError) = check("record buffer allocated", status(failure), 0)
+inspectRecords(failure::MemoryError) = check("record buffer allocated", outcome(failure), "ok")
 exerciseRecords() = inspectRecords(returnedRecords())
 
 returnedClosures() = {
@@ -106,7 +106,7 @@ inspectClosures(b<:Buffer) = {
     check("closure elements keep their captured owner alive", reader(11), 42)
     check("closure copies share their capture", live(), 1)
 }
-inspectClosures(failure::MemoryError) = check("closure buffer allocated", status(failure), 0)
+inspectClosures(failure::MemoryError) = check("closure buffer allocated", outcome(failure), "ok")
 exerciseClosures() = inspectClosures(returnedClosures())
 
 returnedAlternate() = sliceMiddle(buffer(Handle, 3, alternateAllocator()) do i { make(i + 10) })
@@ -127,7 +127,7 @@ failureAt(index::int64, expectedCalls::int64, expectedTrace::int64, expectedDrop
     beforeCreated = created()
     beforeFreed = freed()
     result = buffer(partial, Handle, 3)
-    check("initializer error crosses the constructor boundary", status(result), 3)
+    check("initializer error crosses the constructor boundary", outcome(result), "stopped")
     check("initializer stops at its first failing index", calls(), expectedCalls)
     check("initialization preserves increasing index order", callTrace(), expectedTrace)
     check("only successful prefix elements are created", created() - beforeCreated, index)
@@ -143,9 +143,9 @@ failAfterBuild(failure::MemoryError) = failure
 afterFullConstruction() = failAfterBuild(buffer(initialize, Handle, 3))
 inspectEmpty(b<:Buffer) = {
     check("empty owned buffer has zero length", length(b), 0)
-    check("empty buffer retains its explicit element witness", sameType(elementType(b), Handle), true)
+    check("empty buffer retains its explicit element witness", elementType(b), Handle)
 }
-inspectEmpty(failure::MemoryError) = check("empty buffer allocated", status(failure), 0)
+inspectEmpty(failure::MemoryError) = check("empty buffer allocated", outcome(failure), "ok")
 exerciseEmpty() = inspectEmpty(buffer(initialize, Handle, 0))
 
 main() = {
@@ -171,7 +171,7 @@ main() = {
     failureAt(1, 2, 12, 1)
     failureAt(2, 3, 123, 21)
     prepare(0 - 1)
-    check("a later source error preserves its ordinary identity", status(afterFullConstruction()), 3)
+    check("a later source error preserves its ordinary identity", outcome(afterFullConstruction()), "stopped")
     check("fully built elements release on source error return", dropTrace(), 321)
     check("source error return leaves no managed elements", live(), 0)
     prepare(0 - 1)

@@ -9,9 +9,9 @@ using rules
 using Base.Test
 
 main() = {
-    check("bottom of the diamond", kind(tiny()), 4)
-    check("signed, not small", kind(21), 3)
-    check("small, not signed", kind(utiny()), 2)
-    check("numeric only", kind(1.5), 1)
-    check("not numeric at all", kind("hi"), 0)
+    check("bottom of the diamond", kind(tiny()), "small signed")
+    check("signed, not small", kind(21), "signed")
+    check("small, not signed", kind(utiny()), "small")
+    check("numeric only", kind(1.5), "numeric")
+    check("not numeric at all", kind("hi"), "other")
 }

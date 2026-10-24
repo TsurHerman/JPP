@@ -3,10 +3,10 @@ using Base.Memory
 using Base.Reflection
 using fixture
 
-status(value<:Buffer) = 0
-status(Failure.OutOfMemory) = 1
-status(Failure.InvalidSize) = 2
-status(Failure.Stopped) = 3
+outcome(value<:Buffer) = "ok"
+outcome(Failure.OutOfMemory) = "out of memory"
+outcome(Failure.InvalidSize) = "invalid size"
+outcome(Failure.Stopped) = "stopped"
 
 initialize(index::int64) = {
     mark(index)
@@ -29,7 +29,7 @@ typeQuery() = {
 payloadFailure() = {
     prepare(0)
     result = buffer(initialize, Handle, 3, failingAllocator())
-    check("payload allocation failure is returned", status(result), 1)
+    check("payload allocation failure is returned", outcome(result), "out of memory")
     check("payload failure invokes no initializer", calls(), 0)
     check("payload failure creates no elements", created(), 0)
     check("payload failure allocates no storage", allocations(), 0)
@@ -39,7 +39,7 @@ payloadFailure() = {
 headerFailure() = {
     prepare(1)
     result = buffer(initialize, Handle, 3, failingAllocator())
-    check("managed header allocation failure is returned", status(result), 1)
+    check("managed header allocation failure is returned", outcome(result), "out of memory")
     check("header allocation follows all initializers", calls(), 3)
     check("initializers run once in increasing index order", trace(), 123)
     check("header failure created all three elements", created(), 3)
@@ -52,7 +52,7 @@ headerFailure() = {
 initializerFailure() = {
     prepare(0 - 1)
     result = buffer(partial, Handle, 5, failingAllocator())
-    check("finite initializer error is returned", status(result), 3)
+    check("finite initializer error is returned", outcome(result), "stopped")
     check("initialization stops at the first error", calls(), 3)
     check("partial initialization is sequential", trace(), 123)
     check("only successful prefix elements are created", created(), 2)
@@ -66,12 +66,12 @@ initializerFailure() = {
 invalidSize() = {
     prepare(0)
     result = buffer(initialize, Handle, 0 - 1, failingAllocator())
-    check("negative size is rejected", status(result), 2)
+    check("negative size is rejected", outcome(result), "invalid size")
     check("invalid size invokes no initializer", calls(), 0)
     check("invalid size is rejected before allocation", failed(), false)
     check("invalid size allocates nothing", allocations(), 0)
     oversized = buffer(initialize, Handle, 9223372036854775807, failingAllocator())
-    check("element byte size overflow is rejected", status(oversized), 2)
+    check("element byte size overflow is rejected", outcome(oversized), "invalid size")
     check("oversized storage invokes no initializer", calls(), 0)
     check("oversized storage is rejected before allocation", failed(), false)
     check("oversized storage allocates nothing", allocations(), 0)
@@ -81,7 +81,7 @@ counted(index::int64) = {
     index
 }
 inspectEmpty(value<:Buffer) = check("empty buffer has zero length", length(value), 0)
-inspectEmpty(failure::Failure) = check("empty buffer construction succeeds", status(failure), 0)
+inspectEmpty(failure::Failure) = check("empty buffer construction succeeds", outcome(failure), "ok")
 emptyBuffer() = {
     result = buffer(counted, int64, 0, failingAllocator())
     inspectEmpty(result)
@@ -93,7 +93,7 @@ inspectLarge(value<:Buffer) = {
     check("last initialized element is readable", read(value, 9999), 9999)
     check("matching native fields and metadata cannot forge a buffer", Buffer(lookalikeType(typeOf(value))), false)
 }
-inspectLarge(failure::Failure) = check("large buffer construction succeeds", status(failure), 0)
+inspectLarge(failure::Failure) = check("large buffer construction succeeds", outcome(failure), "ok")
 largeBuffer(count::int64) = {
     result = buffer(counted, int64, count, failingAllocator())
     inspectLarge(result)

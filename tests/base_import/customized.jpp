@@ -3,9 +3,11 @@ using lib
 using Base
 
 main() = {
-    check("caller methods precede authored Base", 5 + 6, 111)
-    check("caller override reaches the library", double(5), 110)
-    check("caller override also reaches deeper imports", report(5), 110)
+    resetAdditionCalls()
+    check("caller methods precede authored Base", 5 + 6, 11)
+    check("caller override reaches the library", double(5), 10)
+    check("caller override also reaches deeper imports", report(5), 10)
     check("unmodified domains still use Base", double(1.5), 3.0)
     check("unmodified words still use Base", 6 * 7, 42)
+    check("audited provider call count", additionCalls(), 3)
 }

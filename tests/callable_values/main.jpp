@@ -13,16 +13,19 @@ sameVector(a, b)::bool = zig{ std.mem.eql(@typeInfo(@TypeOf(a)).array.child, &a,
 invokeFunction(f<:Function, x) = f(x)
 
 main() = {
+    resetComparisonCalls()
     check("named functions pass directly", F(twice, 3), 6)
     check("named callback agrees with anonymous forwarding", F(twice, 3), F(3) do x { twice(x) })
     check("receiver has a different internal policy", receiverPolicy(6), 106)
-    check("receiver has a different comparison policy", receiverLess(1, 2), false)
+    check("receiver comparison preserves less-than", receiverLess(1, 2), true)
+    check("receiver comparison uses its audited implementation", comparisonCalls(), 1)
 
     V = input()
     named = sort(<, V)
     anonymous = sort(V) do a, b { a < b }
     check("operator is a comparator value", sameVector(named, expected()), true)
     check("named operator agrees with the do block", sameVector(named, anonymous), true)
+    check("saved comparators do not enter the receiver implementation", comparisonCalls(), 1)
 
     alias = twice
     check("local aliases remain callable", alias(3), 6)

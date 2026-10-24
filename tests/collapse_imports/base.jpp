@@ -1,5 +1,5 @@
 export tag, surface
 
-tag(x::int64) = x
+tag(::int64) = "base"
 
-surface(::int64) = 99
+surface(::int64) = "deep"

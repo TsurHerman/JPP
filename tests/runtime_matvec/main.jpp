@@ -3,12 +3,12 @@ using Base.Scope
 using algebra
 using storage
 
-status(::nothing) = 0
-status(ShapeMismatch) = 1
-status(InvalidView) = 2
-status(AliasOverlap) = 3
-status(BodyFailed) = 4
-status(OutOfMemory) = 5
+status(::nothing) = "ok"
+status(ShapeMismatch) = "shape mismatch"
+status(InvalidView) = "invalid view"
+status(AliasOverlap) = "alias overlap"
+status(BodyFailed) = "body failed"
+status(OutOfMemory) = "out of memory"
 
 export rowResult
 rowResult(row, x) = {
@@ -24,69 +24,69 @@ main() = {
         check("padded matrix and strided vector produce their logical product", status(withMatvec(a, x) do y {
             check("first padded row contraction", at(y, 0), 14.0)
             check("second padded row contraction", at(y, 1), 32.0)
-        }), 0)
+        }), "ok")
         check("scoped output releases before the input consumer continues", releases(), 1)
         before = attempts()
-        check("shape mismatch is an ordinary error", status(withMatvec(a, prefix(x, 2)) do y { check("mismatch must not consume output", length(y), 0) }), 1)
+        check("shape mismatch is an ordinary error", status(withMatvec(a, prefix(x, 2)) do y<:Any { check("mismatch must not consume output", false, true) }), "shape mismatch")
         check("shape mismatch precedes allocation", attempts(), before)
-        check("overlapping output is rejected", status(matvecInto(columnView(a), a, x)), 3)
+        check("overlapping output is rejected", status(matvecInto(columnView(a), a, x)), "alias overlap")
         check("overlap rejection occurs before matrix writes", atMatrix(a, 0, 0), 1.0)
-        check("output overlapping the input vector is rejected", status(matvecInto(prefix(x, 2), a, x)), 3)
+        check("output overlapping the input vector is rejected", status(matvecInto(prefix(x, 2), a, x)), "alias overlap")
         check("overlap rejection preserves the input vector", at(x, 0), 1.0)
-        check("overflowing affine metadata is rejected", status(withMatvec(invalidView(a), x) do y { check("invalid view must not consume output", length(y), 0) }), 2)
+        check("overflowing affine metadata is rejected", status(withMatvec(invalidView(a), x) do y<:Any { check("invalid view must not consume output", false, true) }), "invalid view")
         check("caller can reuse one live output", status(withResource(2, acquireOutput, releaseOutput) do out {
-            check("first matvecInto succeeds", status(matvecInto(out, a, x)), 0)
+            check("first matvecInto succeeds", status(matvecInto(out, a, x)), "ok")
             check("reused output has its first result", at(out, 1), 32.0)
-            check("second matvecInto succeeds", status(matvecInto(out, a, x)), 0)
+            check("second matvecInto succeeds", status(matvecInto(out, a, x)), "ok")
             check("reused output has its second result", at(out, 0), 14.0)
-            check("out of backing extent is rejected before indexing", status(matvecInto(out, a, prefix(x, 100))), 2)
+            check("out of backing extent is rejected before indexing", status(matvecInto(out, a, prefix(x, 100))), "invalid view")
             check("invalid input rejection preserves output", at(out, 1), 32.0)
-            check("output coordinates must not alias one another", status(matvecInto(broadcastView(out), a, x)), 3)
+            check("output coordinates must not alias one another", status(matvecInto(broadcastView(out), a, x)), "alias overlap")
             check("zero stride output rejection precedes writes", at(out, 0), 14.0)
-            check("zero stride input is a valid broadcast", status(matvecInto(out, a, broadcastView(x))), 0)
+            check("zero stride input is a valid broadcast", status(matvecInto(out, a, broadcastView(x))), "ok")
             check("reuse overwrites first output for changed input", at(out, 0), 6.0)
             check("reuse overwrites second output for changed input", at(out, 1), 15.0)
-        }), 0)
-    }), 0)
+        }), "ok")
+    }), "ok")
     check("every successful default output acquisition releases", releases(), allocations())
 
     check("offset and transpose views stay inside the input scope", status(withInputs(2, 3, 1, 2, 1, 10.0) do a, x {
-        check("nonzero base offset respects logical rows", status(withMatvec(a, x) do y { check("offset product", at(y, 1), 320.0) }), 0)
+        check("nonzero base offset respects logical rows", status(withMatvec(a, x) do y { check("offset product", at(y, 1), 320.0) }), "ok")
         check("transpose is a borrowed stride permutation", status(withMatvec(transposeView(a), prefix(x, 2)) do y {
             check("transposed first row", at(y, 0), 90.0)
             check("transposed second row", at(y, 1), 120.0)
             check("transposed third row", at(y, 2), 150.0)
-        }), 0)
-    }), 0)
+        }), "ok")
+    }), "ok")
     check("zero rows are a valid runtime output shape", status(withInputs(0, 3, 0, 1, 0, 1.0) do a, x {
-        check("zero row computation succeeds", status(withMatvec(a, x) do y { check("zero row output is empty", length(y), 0) }), 0)
-    }), 0)
+        check("zero row computation succeeds", status(withMatvec(a, x) do y { check("zero row output is empty", length(y), 0) }), "ok")
+    }), "ok")
     check("zero columns use the contraction identity", status(withInputs(2, 0, 0, 1, 0, 1.0) do a, x {
         check("zero column computation succeeds", status(withMatvec(a, x) do y {
             check("first empty row is zero", at(y, 0), 0.0)
             check("second empty row is zero", at(y, 1), 0.0)
-        }), 0)
-    }), 0)
+        }), "ok")
+    }), "ok")
     check("empty rows ignore unused overflow-prone row strides", status(withInputs(3, 0, 1, 1, 0, 1.0) do a, x {
         check("zero column stride permutation computes safely", status(withMatvec(invalidView(a), x) do y {
             check("last empty row still contracts to zero", at(y, 2), 0.0)
-        }), 0)
-    }), 0)
+        }), "ok")
+    }), "ok")
 
     check("failure input scope succeeds", status(withInputs(2, 3, 0, 1, 0, 1.0) do a, x {
         beforeRelease = releases()
         beforeRows = rowCalls()
         failAllocation(true)
-        check("output acquisition failure is returned", status(withMatvec(a, x) do y { check("failed allocation cannot consume output", length(y), 0) }), 5)
+        check("output acquisition failure is returned", status(withMatvec(a, x) do y<:Any { check("failed allocation cannot consume output", false, true) }), "out of memory")
         check("failed acquisition installs no cleanup", releases(), beforeRelease)
         check("failed acquisition executes no row", rowCalls(), beforeRows)
         failAllocation(false)
         failRow(1)
-        check("a source row failure is returned", status(withMatvec(a, x) do y { check("failed body cannot consume output", length(y), 0) }), 4)
+        check("a source row failure is returned", status(withMatvec(a, x) do y<:Any { check("failed body cannot consume output", false, true) }), "body failed")
         check("body failure releases the partial output once", releases(), beforeRelease + 1)
         check("body failure stops after the failed row", rowCalls(), beforeRows + 2)
         failRow(0 - 1)
-    }), 0)
+    }), "ok")
     check("all allocated default outputs have ended their scopes", releases(), allocations())
     check("default allocator reports no leaked input or output allocation", finishAllocator(), true)
 }

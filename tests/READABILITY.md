@@ -1,4 +1,28 @@
-# Readability review: the original 147 cases
+# Test readability
+
+## Review of 2026-10-24
+
+Reviewed all 292 cases in this change and all 62 inline machinery tests. The
+separate syntax-macro work in progress is outside this review. Valid tests keep
+their arithmetic meaning: addition adds, multiplication multiplies, and ordering
+orders. When selecting a particular implementation matters, an independent
+counter or operand trace proves it ran. Delivery fees and named routing rules
+provide examples where changing a policy is the behavior being tested.
+
+The review removed Memory's artificial arithmetic/length/fold overrides; its
+bounds, allocation failures, returned views and cleanup remain covered by the
+three storage cases. Other fixes replace verdict-state manipulation with a
+fixture counter, make failure callbacks fail if executed, use descriptive
+outcomes, remove unnecessary rejection setup, and bring assertions and their
+written promises into agreement. Native tests now observe actual delegation
+selection and verify the static-field and callable-body claims explicitly.
+
+The [Julia array tests](https://github.com/JuliaLang/julia/blob/master/test/arrayops.jl)
+provide a useful style reference: concrete input, ordinary operations, and a
+specific expected result. Regression fixtures may still need native allocation,
+effect counters or resolver metadata, but these should support a visible promise.
+
+## Earlier review: the original 147 cases
 
 This review covers every case folder that existed before the value-predicate
 and native-error increment. New cases for that increment have their own test.md

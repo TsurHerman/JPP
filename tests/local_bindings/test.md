@@ -9,9 +9,10 @@ preserving its effects and may be repeated.
 Bindings are sequential and immutable within a method. Blocks group
 expressions without introducing another binding scope; their value is the
 last expression, including when that expression is a binding. An explicit
-local binding can shadow a module word as a value. Calling local values is
-not implemented and must not silently call the same-spelled module word.
+local binding can shadow a module word as a value. Calling a local callable
+applies that value directly; calling a noncallable value must not silently call
+the same-spelled module word.
 
-Negative sibling cases pin rebinding, use before definition, and unsupported
-local calls. Unlike compiler diagnostics, these are detected by the frontend
-and use `expect.transpile.err`.
+Negative sibling cases pin rebinding and use before definition in the frontend
+with `expect.transpile.err`. Calling a noncallable local is a compilation error;
+the callable-value cases separately cover successful local application.

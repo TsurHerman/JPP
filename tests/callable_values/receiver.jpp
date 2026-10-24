@@ -1,10 +1,16 @@
 @defineInfix(<, 8)
 using Base.Arithmetic
 using Base.Reflection
-export F, sort, receiverPolicy, receiverLess, inspect, retain, policy, <
+export F, sort, receiverPolicy, receiverLess, comparisonCalls, resetComparisonCalls, inspect, retain, policy, <
 
 policy(x::int64) = x + 100
-<(a::int64, b::int64)::bool = zig{ a > b }
+ComparisonAudit = zig{ struct { pub var calls: i64 = 0; } }
+<(a::int64, b::int64)::bool = zig{ blk: {
+    jpp.requireType(STATIC, "ComparisonAudit").calls += 1;
+    break :blk a < b;
+} }
+comparisonCalls()::int64 = zig{ jpp.requireType(STATIC, "ComparisonAudit").calls }
+resetComparisonCalls()::nothing = zig{ jpp.requireType(STATIC, "ComparisonAudit").calls = 0; }
 receiverPolicy(x) = policy(x)
 receiverLess(a, b) = a < b
 

@@ -1,0 +1,8 @@
+# Treat a value as runtime data while preserving its type and ownership.
+using Base.Reflection
+export runtimeValue, nothingValue
+
+runtimeValue(value::T)::T where T <: RuntimeType = zig{ value }
+runtimeValue(value::T)::T where T = { invalidRuntimeValue(); value }
+nothingValue()::nothing = zig{ {} }
+invalidRuntimeValue()::nothing = zig{ @compileError("runtimeValue requires a runtime value"); }

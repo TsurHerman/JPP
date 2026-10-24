@@ -15,6 +15,8 @@ project their raw backing fields. This case does not select a public array ABI.
 Tests cover padded rows, strided vector elements, a nonzero base offset,
 transposition by stride permutation, multiple runtime shapes, zero rows and
 columns, and reuse of one output. A shape mismatch occurs before allocation.
+Assertions name error outcomes directly; rejected computations have consumers
+that fail unconditionally if invoked, so an empty placeholder cannot hide a call.
 Invalid or overflowing view bounds and overlapping output/input spans are
 rejected before writes. Overlap checks conservatively compare occupied address
 envelopes; they do not prove arbitrary strided index sets disjoint. Zero-stride

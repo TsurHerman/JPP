@@ -1,0 +1,3 @@
+using Base.Value
+
+main() = runtimeValue(int32)

@@ -44,7 +44,7 @@ Status of the major features:
 | ground `zig{}` bodies, inferred returns across the boundary, runtime records with static fields | RUNS (ground_records, checkout) |
 | predicate gates `where T <: Integer` (sugar for `Integer(T)`); predicates are ordinary words qualed on `::type` | RUNS (where_gate) |
 | predicates DEFINED from predicates (joins/meets), so `where` needs no boolean combinators | RUNS (pred_join) |
-| infix operators are ordinary overridable words: `\|\| && == < > + - * /`, precedence loosest-first with equality/comparisons at one level | RUNS (pred_join, value_equality, callable_values); operators can also be passed as values |
+| infix operators are ordinary overridable words: `\|\| && == < > <= >= + - * /`, precedence loosest-first with equality/comparisons at one level | RUNS (pred_join, value_equality, callable_values); operators can also be passed as values |
 | `@defineInfix` declares word syntax with precedence and associativity; exported syntax follows explicit imports | RUNS (binary word cases); each source file has fixed syntax before its bodies are parsed |
 | postfix indexing `a[i, j]` calls the ordinary word `[](a, i, j)` | RATIFIED; parser and library methods unbuilt; prefix bracket construction remains OPEN |
 | explicit Base namespace/facade, recursive folder imports, wildcard siblings, and ordered public import-cycle interfaces | RUNS (base_folder, folder_modules, cycle_imports, cycle_folder, cycle_ambiguity, cycle_facade_ambiguity; facade, privacy and same-module ambiguity negatives) |
@@ -1107,7 +1107,9 @@ The whole surface reduces to one mechanism:
   type facts, allocation and slot operations. A generic bounded fold returns its
   last successful state alongside a finite error status, allowing source rollback
   to use the completed prefix. A captured source finalizer performs final cleanup.
-  Public arithmetic/length/fold overrides do not replace private storage invariants.
+  Memory uses ordinary Base arithmetic, comparisons and iteration. Integer
+  primitives dispatch through one width-independent `Integer` predicate; type
+  facts are shared through `Base.Reflection`.
   Resizing and array layout remain separate work. Postfix brackets
   are ratified ordinary `[]` calls but remain unimplemented; prefix bracket
   construction remains OPEN.
@@ -1567,11 +1569,10 @@ print/algebra demo):
 - `tests/` — executable language cases replacing the original demo.
   `caller_context` exercises generic arithmetic supplied by the caller;
   `override` and `depth_override` exercise overrides reaching into
-  libraries. DEPTH (validated): `shadowed -> stats -> algebra -> +`
-  carries a caller's override through two oblivious modules;
-  `report(21)` changes from 42 to the sentinel 1000, while the
-  unmodified `*` keeps `square(21)` at 441. The ledger's proposed
-  "algebra requires from context: +, *" report is RATIFIED, unbuilt;
+  libraries. DEPTH (validated): `shadowed -> stats -> pricing -> deliveryFee`
+  carries a member delivery policy through two libraries. A two-item order
+  changes from 4500 to 4000 cents while its goods total remains 4000.
+  The ledger's proposed contextual dependency report is RATIFIED, unbuilt;
   it would report dependencies from the footprint closure. Such a report
   is not a checked callable contract; that boundary is now under explicit
   design review in [word contracts](design/word_contracts.md).

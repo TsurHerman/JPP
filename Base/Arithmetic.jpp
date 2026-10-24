@@ -1,17 +1,18 @@
 # Arithmetic in the Base folder. These are ordinary exported methods.
-# Initial domains: the surface's default int64 and float64 literal types.
+# Same-width native integers and the default float64 type.
 # Integer +, -, * wrap as ratified; / returns a float, div truncates to int.
+using Base.Integer
 @defineInfix(+, 10)
 @defineInfix(-, 10)
 @defineInfix(*, 20)
 @defineInfix(/, 20)
 export +, -, *, /, div
 
-+(a::int64, b::int64)::int64 = zig{ a +% b }
--(a::int64, b::int64)::int64 = zig{ a -% b }
-*(a::int64, b::int64)::int64 = zig{ a *% b }
-/(a::int64, b::int64)::float64 = zig{ @as(f64, @floatFromInt(a)) / @as(f64, @floatFromInt(b)) }
-div(a::int64, b::int64)::int64 = zig{ @divTrunc(a, b) }
++(a::T, b::T)::T where T <: Integer = zig{ a +% b }
+-(a::T, b::T)::T where T <: Integer = zig{ a -% b }
+*(a::T, b::T)::T where T <: Integer = zig{ a *% b }
+/(a::T, b::T)::float64 where T <: Integer = zig{ @as(f64, @floatFromInt(a)) / @as(f64, @floatFromInt(b)) }
+div(a::T, b::T)::T where T <: Integer = zig{ @divTrunc(a, b) }
 
 +(a::float64, b::float64)::float64 = zig{ a + b }
 -(a::float64, b::float64)::float64 = zig{ a - b }
