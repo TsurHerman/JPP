@@ -36,12 +36,12 @@ main() = {
         check("reversing operands conjugates the result", close(success(inner(b, a)), complex(0.0 - 1.0, 0.0 - 6.0)), true)
         check("self inner product is the squared norm", close(success(inner(a, a)), complex(7.0, 0.0)), true)
         check("success and error paths have one native result type", joinedResult(returnType(inner, (a, b))), true)
-        check("runtime Boolean reflection states its limit", analyze(innerWhen, (runtimeTruth(), a, b)).status, "incomplete")
+        check("runtime Boolean reflection states its limit", analyze(inner, (runtimeTruth(), a, b)).status, "incomplete")
         check("typing and reflection never execute a term", terms(), 6)
     }
     withInput(2, 3) do a, b {
         check("runtime shape mismatch is an ordinary error value", isMismatch(inner(a, b)), true)
-        check("a Boolean is not an unchecked proof of equal lengths", isMismatch(innerWhen(true, a, b)), true)
+        check("a Boolean is not an unchecked proof of equal lengths", isMismatch(inner(true, a, b)), true)
         check("failed shape checks never enter the reduction", terms(), 6)
     }
     withInput(0, 0) do a, b {

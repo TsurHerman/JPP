@@ -5,7 +5,9 @@ the Hermitian inner product when the lengths agree and returns `ShapeMismatch`
 otherwise. The same native slice type handles all dimensions: shape is not a
 compile-time type parameter here.
 
-`algebra.jpp` contains the comparison, true/false methods, arithmetic and
+`algebra.jpp` keeps the two-argument entry and the three-argument true/false
+methods under the same `inner` word; arity distinguishes their roles. It contains
+the comparison, arithmetic and
 reduction callback. This source was previously blocked by missing Boolean value
 patterns and runtime Boolean table injection. `storage.jpp` supplies only native
 slice facts and a checked callback traversal. `input.jpp` allocates test data at

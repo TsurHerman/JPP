@@ -38,13 +38,17 @@ can exercise real runtime dimensions without first deciding who owns a returned
 buffer. The desired source is:
 
 ```jpp
-inner(a, b) = innerWhen(length(a) == length(b), a, b)
+inner(a, b) = inner(length(a) == length(b), a, b)
 
-innerWhen(true, a, b) = foldPairs(zero(elementType(a)), a, b) do total, x, y {
+inner(true, a, b) = foldPairs(zero(elementType(a)), a, b) do total, x, y {
     total + conjugate(x) * y
 }
-innerWhen(false, a<:Any, b<:Any) = ShapeMismatch
+inner(false, a<:Any, b<:Any) = ShapeMismatch
 ```
+
+These are three methods of one word. The two-argument method computes the
+condition and calls the three-argument form; arity separates the entry method
+from the Boolean methods, so no separate helper name is needed.
 
 Before this increment, even named constants bound to true/false were rejected
 as signature patterns: `static patterns currently require type, enum or error

@@ -3,15 +3,15 @@ using Base.Arithmetic
 using Base.Equality
 using Base.Complex
 using storage
-export inner, innerWhen, term
+export inner, term
 
 # Length is runtime data, independent of the element type. This comparison
 # selects ordinary methods; it does not evaluate a runtime scalar where guard.
-inner(a, b) = innerWhen(length(a) == length(b), a, b)
+inner(a, b) = inner(length(a) == length(b), a, b)
 
-innerWhen(true, a, b) = foldPairs(zero(elementType(a)), a, b) do total, x, y {
+inner(true, a, b) = foldPairs(zero(elementType(a)), a, b) do total, x, y {
     total + term(x, y)
 }
-innerWhen(false, a<:Any, b<:Any) = ShapeMismatch
+inner(false, a<:Any, b<:Any) = ShapeMismatch
 
 term(x, y) = conjugate(x) * y
