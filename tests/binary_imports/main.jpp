@@ -1,4 +1,4 @@
-@defineBinaryKeyword(secret, 20, left)
+@defineInfix(secret, 20, left)
 using Base
 using bridge
 using equivalent

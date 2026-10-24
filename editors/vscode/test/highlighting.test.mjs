@@ -175,10 +175,10 @@ for (const embedded of [false, true]) {
 
   test(`binary declarations and punctuation words with ${mode}`, () => {
     const source = [
-      '@defineBinaryKeyword(blend, 15)',
-      '@defineBinaryKeyword(=>, 30, right) # pair builder',
-      '@defineBinaryKeyword("%%", 20, none)',
-      '@defineBinaryKeyword(',
+      '@defineInfix(blend, 15)',
+      '@defineInfix(=>, 30, right) # pair builder',
+      '@defineInfix("%%", 20, none)',
+      '@defineInfix(',
       '  +%, 10, left)',
       'export blend, =>, %%, +%',
       '=>(a, b) = (a, b)',
@@ -186,7 +186,7 @@ for (const embedded of [false, true]) {
       'main() = { saved = =>(1, 2); saved.0 %% 3 +% 4 + 5; 2 == 2 }',
     ].join('\n');
     const { lines, state } = tokenize(grammar, source);
-    has(lines[0], '@defineBinaryKeyword', 'keyword.control.syntax.jpp');
+    has(lines[0], '@defineInfix', 'keyword.control.syntax.jpp');
     has(lines[0], 'blend', 'entity.name.function.definition.jpp');
     has(lines[0], '15', 'constant.numeric.jpp');
     has(lines[1], '=>', 'entity.name.function.definition.jpp');

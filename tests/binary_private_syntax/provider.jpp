@@ -1,4 +1,4 @@
-@defineBinaryKeyword(%%, 20)
+@defineInfix(%%, 20)
 export probe
 
 %%(a, b) = (a, b)

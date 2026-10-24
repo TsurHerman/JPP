@@ -1,5 +1,5 @@
-@defineBinaryKeyword(join, 30, none)
-@defineBinaryKeyword(then, 30, none)
+@defineInfix(join, 30, none)
+@defineInfix(then, 30, none)
 join(a, b) = (a, b)
 then(a, b) = (a, b)
 main() = 1 join 2 then 3

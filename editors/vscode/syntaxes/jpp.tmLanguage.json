@@ -497,7 +497,7 @@
       ]
     },
     "binary-declaration": {
-      "begin": "(@defineBinaryKeyword)\\b[ \\t]*(\\()",
+      "begin": "(@defineInfix)\\b[ \\t]*(\\()",
       "beginCaptures": {
         "1": {
           "name": "keyword.control.syntax.jpp"

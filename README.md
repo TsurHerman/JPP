@@ -45,7 +45,7 @@ Status of the major features:
 | predicate gates `where T <: Integer` (sugar for `Integer(T)`); predicates are ordinary words qualed on `::type` | RUNS (where_gate) |
 | predicates DEFINED from predicates (joins/meets), so `where` needs no boolean combinators | RUNS (pred_join) |
 | infix operators are ordinary overridable words: `\|\| && == < > + - * /`, precedence loosest-first with equality/comparisons at one level | RUNS (pred_join, value_equality, callable_values); operators can also be passed as values |
-| `@defineBinaryKeyword` declares word syntax with precedence and associativity; exported syntax follows explicit imports | RUNS (binary word cases); each source file has fixed syntax before its bodies are parsed |
+| `@defineInfix` declares word syntax with precedence and associativity; exported syntax follows explicit imports | RUNS (binary word cases); each source file has fixed syntax before its bodies are parsed |
 | postfix indexing `a[i, j]` calls the ordinary word `[](a, i, j)` | RATIFIED; parser and library methods unbuilt; prefix bracket construction remains OPEN |
 | explicit Base namespace/facade, recursive folder imports, wildcard siblings, and ordered public import-cycle interfaces | RUNS (base_folder, folder_modules, cycle_imports, cycle_folder, cycle_ambiguity, cycle_facade_ambiguity; facade, privacy and same-module ambiguity negatives) |
 | immutable local bindings name ANF values without repeating calls | RUNS (local_bindings, checkout; binding_* frontend rejection cases) |
@@ -277,15 +277,15 @@ an ordinary word an infix spelling:
 
 ```jpp
 using Base
-@defineBinaryKeyword(blend, 15)
-@defineBinaryKeyword(=>, 30, right)
+@defineInfix(blend, 15)
+@defineInfix(=>, 30, right)
 export blend, =>
 
 blend(a, b) = a + b
 =>(a, b) = (a, b)
 ```
 
-`@defineBinaryKeyword(symbol, precedence[, associativity])` accepts an
+`@defineInfix(symbol, precedence[, associativity])` accepts an
 identifier or a punctuation word, optionally double-quoted. Precedence is an
 integer from 0 through 255; higher values bind more tightly. Associativity is
 `left` (the default), `right`, or `none`. Thus `a blend b blend c` means
@@ -317,7 +317,7 @@ and [Base.Equality](Base/Equality.jpp) (`==` at 8), all left-associative.
 brings only that leaf's public interface. No operator syntax is installed
 globally. A method definition or `export +` alone does not declare infix syntax.
 An independent provider or required-word interface can author its own
-`@defineBinaryKeyword(+, 10)` and export `+`; the declaration does not supply an
+`@defineInfix(+, 10)` and export `+`; the declaration does not supply an
 implementation. A provider can choose other grouping when the conflicting
 Base declaration is not imported. Calls retain ordinary dispatch.
 
@@ -956,7 +956,7 @@ The whole surface reduces to one mechanism:
   Futamura route — a Zig comptime interpreter specialized on a
   comptime-known Expr tree IS compiled code (CTRE precedent). The
   uniform layer is what keeps all three possible.
-  The implemented `@defineBinaryKeyword` directive only configures lexical
+  The implemented `@defineInfix` directive only configures lexical
   binary-word syntax (§4); arbitrary macro definitions and execution remain OPEN.
 - **Parser bootstrap (proposed):** JuliaSyntax.jl could supply a reference
   corpus for shared Julia-like syntax after pre-extracting ground blocks and

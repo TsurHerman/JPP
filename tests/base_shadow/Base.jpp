@@ -1,4 +1,4 @@
-@defineBinaryKeyword(+, 10)
+@defineInfix(+, 10)
 # This source module replaces the ordinary library module in full.
 export +
 

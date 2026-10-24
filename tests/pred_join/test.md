@@ -24,7 +24,7 @@ prove an order from it.
 
 `||` and `&&` are ordinary exported functions defined over bool in `preds.jpp`.
 That same module declares their infix spelling and precedence with
-`@defineBinaryKeyword`, and exporting the words carries their syntax. The `Prec`
+`@defineInfix`, and exporting the words carries their syntax. The `Prec`
 probe checks that `Signed(T) && Unsigned(T) || Unsigned(T)` means `(A && B) || B`: it must
 be true for an unsigned type. The other grouping would be false.
 

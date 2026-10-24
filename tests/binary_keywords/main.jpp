@@ -1,18 +1,18 @@
-@defineBinaryKeyword(%%, 15)
+@defineInfix(%%, 15)
 using Base
-@defineBinaryKeyword("**", 30, right)
+@defineInfix("**", 30, right)
 export %%
-@defineBinaryKeyword(without, 10)
-@defineBinaryKeyword("without", 10, left)
-@defineBinaryKeyword(+, 10)
-@defineBinaryKeyword(join, 30, none)
-@defineBinaryKeyword(leftJoin, 30, left)
-@defineBinaryKeyword(loose, 0)
-@defineBinaryKeyword(tight, 255, right)
-@defineBinaryKeyword(atLeast, 8, none)
-@defineBinaryKeyword(combine, 15)
+@defineInfix(without, 10)
+@defineInfix("without", 10, left)
+@defineInfix(+, 10)
+@defineInfix(join, 30, none)
+@defineInfix(leftJoin, 30, left)
+@defineInfix(loose, 0)
+@defineInfix(tight, 255, right)
+@defineInfix(atLeast, 8, none)
+@defineInfix(combine, 15)
 
-# @defineBinaryKeyword(+, 99) is a comment, not a declaration.
+# @defineInfix(+, 99) is a comment, not a declaration.
 %%(a::int64, b::int64) = a * 10 + b
 **(a::int64, b::int64) = a * 10 + b
 without(a::int64, b::int64) = a - b
@@ -43,8 +43,8 @@ next()::int64 = zig{
 }
 
 groundText()::string = zig{
-    // @defineBinaryKeyword(+, 99) remains opaque native source.
-    "@defineBinaryKeyword(+, 99)"
+    // @defineInfix(+, 99) remains opaque native source.
+    "@defineInfix(+, 99)"
 }
 
 main() = {
@@ -69,7 +69,7 @@ main() = {
     check("false custom infix guards keep the default", mode(slow), "slow")
     check("right grouping preserves producer order", next() ** next() ** next(), 33)
     check("each operand producer executes once", next(), 4)
-    check("directive text in strings and grounds stays data", groundText(), "@defineBinaryKeyword(+, 99)")
+    check("directive text in strings and grounds stays data", groundText(), "@defineInfix(+, 99)")
     check("standard precedence is unchanged", 2 + 3 * 4, 14)
     check("standard subtraction still groups left", 9 - 3 - 1, 5)
     check("standard boolean precedence is unchanged", true || false && false, true)

@@ -43,7 +43,7 @@ definitions remain file-local. Generated module/unit names use injective
 byte escaping so module identities survive case-insensitive filesystems.
 
 Binary syntax follows the exported word. A library can declare
-`@defineBinaryKeyword(blend, 15)` and `export blend`; its importers can then write
+`@defineInfix(blend, 15)` and `export blend`; its importers can then write
 `a blend b`. The optional third argument is `left` (default), `right`, or `none`;
 larger precedence numbers bind more tightly. Put directives before methods and
 constants. Headers are resolved before bodies are parsed, so re-exports and

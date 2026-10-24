@@ -1,6 +1,6 @@
 # Declare the syntax of ordinary binary words
 
-`@defineBinaryKeyword(symbol, precedence[, associativity])` supplies infix
+`@defineInfix(symbol, precedence[, associativity])` supplies infix
 grouping for ordinary words. This program declares punctuation and identifier
 words, with the default left association, explicit right association, and
 nonassociative words. Larger precedence binds more tightly, including the

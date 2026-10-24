@@ -1,5 +1,5 @@
-@defineBinaryKeyword(||, 4)
-@defineBinaryKeyword(&&, 6)
+@defineInfix(||, 4)
+@defineInfix(&&, 6)
 # `||` and `&&` are ordinary words — overridable, exported, dispatched
 # like any other. the infix spelling is only surface: `a || b` parses
 # to a call of the word `||`, exactly as `a + b` already did.

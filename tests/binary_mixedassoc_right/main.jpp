@@ -1,5 +1,5 @@
-@defineBinaryKeyword(rightJoin, 30, right)
-@defineBinaryKeyword(leftJoin, 30, left)
+@defineInfix(rightJoin, 30, right)
+@defineInfix(leftJoin, 30, left)
 rightJoin(a, b) = (a, b)
 leftJoin(a, b) = (a, b)
 main() = 1 rightJoin 2 leftJoin 3

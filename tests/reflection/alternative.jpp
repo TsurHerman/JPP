@@ -1,4 +1,4 @@
-@defineBinaryKeyword(+, 10)
+@defineInfix(+, 10)
 export choose
 
 choose(x::int64) = x + 1

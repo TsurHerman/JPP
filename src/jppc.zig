@@ -10,7 +10,7 @@
 //   export a, b, +
 //   name(params) [:: retty] = expr
 //   expr: literals, idents, calls, { blocks with immutable name = expr binds }, zig{ raw ground },
-//         @defineBinaryKeyword(name, precedence[, left|right|none]) declares
+//         @defineInfix(name, precedence[, left|right|none]) declares
 //         infix spelling for ordinary words; exported syntax follows using.
 //         Base declares its operators alongside their ordinary methods.
 //   params: x (bare) | x::typename (exact) | x::T where T (type var)
@@ -367,7 +367,7 @@ const Parser = struct {
 
     fn parseBinaryDeclaration(p: *Parser) !BinaryKeyword {
         const directive = try p.expect(.directive);
-        if (!std.mem.eql(u8, directive.text, "@defineBinaryKeyword"))
+        if (!std.mem.eql(u8, directive.text, "@defineInfix"))
             return bindingError(error.UnknownSyntaxDirective, directive.text);
         _ = try p.expect(.lparen);
         p.skipNlOnlyNewlinesBeforeBody();

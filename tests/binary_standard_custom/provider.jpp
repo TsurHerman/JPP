@@ -1,5 +1,5 @@
-@defineBinaryKeyword(+, 30, right)
-@defineBinaryKeyword(*, 20)
+@defineInfix(+, 30, right)
+@defineInfix(*, 20)
 export +, *
 
 +(a::int64, b::int64)::int64 = zig{ a * 10 + b }

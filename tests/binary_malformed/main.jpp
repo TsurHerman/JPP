@@ -1,2 +1,2 @@
-@defineBinaryKeyword(join 10)
+@defineInfix(join 10)
 main() = 0

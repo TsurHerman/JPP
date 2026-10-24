@@ -1,7 +1,7 @@
 using Base.Any
 using Base.Boolean
 
-@defineBinaryKeyword(==, 8)
+@defineInfix(==, 8)
 export ==, isOneOf
 
 # Equality remains library code and can be refined in the caller's context.

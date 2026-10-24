@@ -1,6 +1,6 @@
 using Base.Arithmetic
-@defineBinaryKeyword(<+>, 12)
-@defineBinaryKeyword(secret, 25, right)
+@defineInfix(<+>, 12)
+@defineInfix(secret, 25, right)
 export <+>, grouped, privateGrouping
 
 <+>(a::int64, b::int64) = a * 10 + b

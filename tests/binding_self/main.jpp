@@ -1,4 +1,4 @@
-@defineBinaryKeyword(+, 10)
+@defineInfix(+, 10)
 main() = {
     x = x + 1
     x

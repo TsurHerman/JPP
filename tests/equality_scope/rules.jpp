@@ -1,4 +1,4 @@
-@defineBinaryKeyword(==, 8)
+@defineInfix(==, 8)
 using Base.Any
 using order
 export accepts

@@ -1,6 +1,6 @@
 using Base.Arithmetic
 using cycle.b
-@defineBinaryKeyword(^^, 25, right)
+@defineInfix(^^, 25, right)
 export ^^, fromA
 
 ^^(a::int64, b::int64) = a * 10 + b

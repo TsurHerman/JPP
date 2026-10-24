@@ -1,4 +1,4 @@
-@defineBinaryKeyword(<, 8)
+@defineInfix(<, 8)
 using Base.Arithmetic
 using Base.Reflection
 export F, sort, receiverPolicy, receiverLess, inspect, retain, policy, <
