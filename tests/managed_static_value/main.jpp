@@ -1,0 +1,3 @@
+Shared = zig{ @as(jpp.Managed(i64), undefined) }
+unused() = Shared
+main() = 0

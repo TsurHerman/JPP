@@ -1,0 +1,6 @@
+invalid() = zig{ blk: {
+    const M = jpp.Managed(i64);
+    const Choice = union { owner: M, scalar: i64 };
+    break :blk Choice{ .scalar = 0 };
+} }
+main() = invalid()

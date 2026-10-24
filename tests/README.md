@@ -182,6 +182,26 @@ rejection before writes, acquisition/body errors, caller-selected pooling and
 allocator leak checks. The fixture's native view checks do not choose a general
 array ABI, prove arbitrary disjoint strides, or establish transferable owners.
 
+[Owned matvec](owned_matvec/test.md) takes the next step: ordinary `y = A * x`
+returns a managed vector. View records, constructors, runtime generation,
+transpose, row extraction and contraction live in source. Runtime/empty shapes,
+returned views and closures, shared mutation, output reuse, alias rejection,
+explicit errors and final allocator cleanup exercise the new lifetime model.
+The source loops use annotated recursion; efficient constant-stack iteration
+and a general tensor ABI remain open.
+
+`managed_values` isolates automatic shared ownership across aliases, aggregates,
+projections, closures, active sums, native returns and generic array callbacks.
+It checks exactly-once finalization and no allocator leaks. `managed_main_result`
+and `managed_multi_main_result` require the generated driver to release each main
+result before judging checks. `managed_projection` and `managed_splat` reject
+unbranding a handle; `managed_static_value`, `managed_static_field` and
+`managed_untagged_union` reject unsupported storage. `managed_reborrow` prevents
+passing a managed handle as a scoped lease; `managed_scoped_escape` and
+`managed_scoped_container` preserve scope escape checks through owned containers.
+The contract uses single-thread reference counts and shared mutation, with native
+adapters responsible for raw resources and explicit transfer results.
+
 ## Promise catalog and coverage
 
 | # | Promise (README ref) | Covered today | Boundary tests to write |
@@ -212,12 +232,13 @@ array ABI, prove arbitrary disjoint strides, or establish transferable owners.
 | 24 | Value qualifiers use known branch facts, ordinary predicates and classifier comparisons | `log_labels`, `enum_guard_order`, `enum_guard_runtime_ambiguous`, `value_guard_variant`, `value_guard_static`, `value_guard_named_type`; guard rejection cases | runtime numeric intervals; correlated inputs; whole-rest guards |
 | 25 | Native error sets/unions inject exhaustive tables and rejoin compatible results | `error_dispatch`; `error_*` rejection cases; native join tests | open anyerror dispatch; unrelated success-type joins |
 | 26 | Equality and finite membership remain ordinary library words | `value_equality`, `log_labels`, `error_dispatch` | mixed numeric promotion; general record/collection equality; predicate factories |
-| 27 | Do blocks retain creation context and infer inputs at each direct invocation (§6) | `do_blocks`, `do_types`, `do_enum`; `do_arity`, `do_annotation`, `do_unused`, `do_undeclared`, `do_duplicate`, `do_no_fallback`, `do_member`, `do_scope_leak`, `do_guard_undeclared`, `do_guard_runtime`; frontend `do_forward`, `do_rebind`, `do_parameter_syntax`, `do_bindword_local`; `do_captured_type_escape` | captured-type annotations, dotted callback value patterns; general callable structs and ownership |
+| 27 | Do blocks retain creation context and infer inputs at each direct invocation (§6) | `do_blocks`, `do_types`, `do_enum`; `do_arity`, `do_annotation`, `do_unused`, `do_undeclared`, `do_duplicate`, `do_no_fallback`, `do_member`, `do_scope_leak`, `do_guard_undeclared`, `do_guard_runtime`; frontend `do_forward`, `do_rebind`, `do_parameter_syntax`, `do_bindword_local`; `do_captured_type_escape` | captured-type annotations, dotted callback value patterns; general callable structs and call-once ownership |
 | 28 | Reflection is structured evidence from the actual resolver (§5) | `reflection`, `reflection_pack`; native resolver/reflection tests; ordinary ambiguity tests retain strict errors | complete runtime word branch plans, general AST quotation, external inspection protocol |
 | 29 | Named functions/operators are callable in their passing-site context, with stable canonical identity (§6) | `callable_values`, `callable_identity`; native identity-view tests | general callable equality; module-scope callable construction |
 | 30 | Boolean patterns use the ordinary finite-dispatch resolver, preserve runtime forwarding and join branch results (§4) | `bool_dispatch`, `runtime_inner`; Boolean rejection cases; machinery tests | runtime integer intervals and correlated facts; full reflected branch plans |
-| 31 | Numerical algorithms compose through source callbacks with explicit storage adapters | `fixed_array`, `linear_algebra`, `quantum`, `runtime_inner`, `runtime_matvec`; shape/scalar rejection cases | transferable output ownership, source iteration/type construction and tensor fusion |
-| 32 | Scoped resources clean up once and reject current-region borrowed results | `scoped_resource`; `scoped_*` rejection cases; native scope tests | arbitrary native escapes, ownership transfer, dynamic affine permissions, panic/cancellation semantics |
+| 31 | Numerical algorithms compose through source callbacks with explicit storage adapters | `fixed_array`, `linear_algebra`, `quantum`, `runtime_inner`, `runtime_matvec`, `owned_matvec`; shape/scalar rejection cases | efficient source iteration/type construction and tensor fusion |
+| 32 | Scoped resources clean up once and reject current-region borrowed results | `scoped_resource`; `scoped_*` rejection cases; native scope tests | arbitrary native escapes, dynamic affine permissions, panic/cancellation semantics |
+| 33 | Source values automatically retain managed contents and release on ordinary exit (§6) | `managed_values`, `managed_main_result`, `managed_multi_main_result`, `owned_matvec`; `managed_*` rejection cases; native ownership tests | cycles, threads, last-use elision, unique ownership and exclusive mutation |
 
 `variant_static` preserves known results from static union arms through helpers,
 named calls and rest forwarding. A returned known tag needs only its selected

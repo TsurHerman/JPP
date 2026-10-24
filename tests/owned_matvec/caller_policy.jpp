@@ -1,0 +1,25 @@
+using Base
+using arrays
+using storage
+
+# Each scalar product contributes one extra unit in this caller's context.
+export *
+*(left::float64, right::float64)::float64 = zig{ left * right + 1.0 }
+
+inspect(y<:Vector) = {
+    check("caller scalar product reaches the first source contraction", at(y, 0), 17.0)
+    check("caller scalar product reaches the second source contraction", at(y, 1), 35.0)
+}
+inspect(failure::ArrayError) = check("caller-policy product allocated successfully", false, true)
+
+exercise() = {
+    A = matrix((1.0, 2.0, 3.0), (4.0, 5.0, 6.0))
+    x = vector(1.0, 2.0, 3.0)
+    y = A * x
+    inspect(y)
+}
+main() = {
+    exercise()
+    check("caller policy leaves no owned arrays alive", liveBuffers(), 0)
+    check("caller-policy allocations are destroyed once", destructions(), allocations())
+}

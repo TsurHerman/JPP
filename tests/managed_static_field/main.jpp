@@ -1,0 +1,6 @@
+invalid() = zig{ blk: {
+    const M = jpp.Managed(i64);
+    const Record = struct { comptime retained: M = undefined };
+    break :blk @as(Record, .{});
+} }
+main() = invalid()

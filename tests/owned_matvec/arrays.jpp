@@ -1,0 +1,133 @@
+using Base.Any
+using Base.Arithmetic
+using Base.Comparison
+using Base.Boolean
+using Base.Equality
+using Base.Tuple
+using storage
+
+export Matrix, Vector, matrix, vector, generateMatrix, generateVector, transpose, row, broadcast, at, set, length, rows, columns
+export matvec, matvecInto, *, foldIndex
+
+MatrixTag = zig{ struct {} }
+VectorTag = zig{ struct {} }
+Matrix(T::type) = tagged(T, MatrixTag)
+Vector(T::type) = tagged(T, VectorTag)
+
+matrixView(backing, offset, rowCount, columnCount, rowStride, columnStride) =
+    (; kind = MatrixTag, backing = backing, offset = offset, rows = rowCount, cols = columnCount, rowStride = rowStride, colStride = columnStride)
+vectorView(backing, offset, count, stride) =
+    (; kind = VectorTag, backing = backing, offset = offset, length = count, stride = stride)
+rows(a<:Matrix) = a.rows
+columns(a<:Matrix) = a.cols
+length(x<:Vector) = x.length
+
+# The same source loop serves construction, contraction and output traversal.
+foldIndex(f, count::int64, initial::T)::T where T = foldFrom(f, 0, count, initial)
+foldFrom(f, index::int64, count::int64, state::T)::T where T = foldStep(index < count, f, index, count, state)
+foldStep(false, f<:Any, index<:Any, count<:Any, state::T)::T where T = state
+foldStep(true, f, index::int64, count::int64, state::T)::T where T = foldFrom(f, index + 1, count, f(state, index))
+
+vector(values::float64...) = literalVector(allocate(len(values)), values)
+literalVector(failure::ArrayError, values<:Any) = failure
+literalVector(backing::Buffer, values) = {
+    _ = fillValues(backing, 0, values...)
+    vectorView(backing, 0, len(values), 1)
+}
+fillValues(backing<:Any, offset<:Any) = 0
+fillValues(backing, offset, value::float64, rest::float64...) = {
+    write(backing, offset, value)
+    fillValues(backing, offset + 1, rest...)
+}
+
+matrix() = literalMatrix(allocate(0), 0, ())
+matrix(firstRow, rest...) = rectangularMatrix(allWidths(len(firstRow), firstRow, rest...), len(firstRow), (firstRow, rest...))
+allWidths(width::int64) = true
+allWidths(width, values, rest...) = (width == len(values)) && allWidths(width, rest...)
+rectangularMatrix(false, width<:Any, values<:Any) = ShapeMismatch
+rectangularMatrix(true, width, values) = literalMatrix(allocate(sizeProduct(len(values), width)), width, values)
+literalMatrix(failure::ArrayError, width<:Any, values<:Any) = failure
+literalMatrix(backing::Buffer, width, values) = {
+    _ = fillRows(backing, 0, values...)
+    matrixView(backing, 0, len(values), width, width, 1)
+}
+fillRows(backing<:Any, offset<:Any) = 0
+fillRows(backing, offset, values, rest...) = {
+    _ = fillValues(backing, offset, values...)
+    fillRows(backing, offset + len(values), rest...)
+}
+
+generateVector(f, count::int64) = generatedVector(allocate(count), count, f)
+generatedVector(failure::ArrayError, count<:Any, f<:Any) = failure
+generatedVector(backing::Buffer, count, f) = {
+    _ = foldIndex(count, 0) do state, index {
+        write(backing, index, f(index))
+        state
+    }
+    vectorView(backing, 0, count, 1)
+}
+generateMatrix(f, rowCount::int64, columnCount::int64) = generatedMatrix(allocate(sizeProduct(rowCount, columnCount)), rowCount, columnCount, f)
+generatedMatrix(failure::ArrayError, rowCount<:Any, columnCount<:Any, f<:Any) = failure
+generatedMatrix(backing::Buffer, rowCount, columnCount, f) = {
+    _ = foldIndex(rowCount, 0) do state, i {
+        foldIndex(columnCount, state) do innerState, j {
+            write(backing, addIndex(mulIndex(i, columnCount), j), f(i, j))
+            innerState
+        }
+    }
+    matrixView(backing, 0, rowCount, columnCount, columnCount, 1)
+}
+
+transpose(failure::ArrayError) = failure
+transpose(a<:Matrix) = matrixView(a.backing, a.offset, a.cols, a.rows, a.colStride, a.rowStride)
+row(a<:Matrix, index::int64) = {
+    assertIndex(index, a.rows)
+    vectorView(a.backing, rowOffset(a.cols == 0, a, index), a.cols, a.colStride)
+}
+rowOffset(true, a, index<:Any) = a.offset
+rowOffset(false, a, index) = addIndex(a.offset, mulIndex(index, a.rowStride))
+broadcast(x<:Vector) = vectorView(x.backing, x.offset, x.length, 0)
+at(x<:Vector, index::int64) = {
+    assertIndex(index, x.length)
+    read(x.backing, addIndex(x.offset, mulIndex(index, x.stride)))
+}
+at(a<:Matrix, i::int64, j::int64) = {
+    assertIndex(i, a.rows)
+    assertIndex(j, a.cols)
+    read(a.backing, addIndex(a.offset, addIndex(mulIndex(i, a.rowStride), mulIndex(j, a.colStride))))
+}
+set(x<:Vector, index::int64, value::float64) = {
+    assertIndex(index, x.length)
+    write(x.backing, addIndex(x.offset, mulIndex(index, x.stride)), value)
+}
+set(a<:Matrix, i::int64, j::int64, value::float64) = {
+    assertIndex(i, a.rows)
+    assertIndex(j, a.cols)
+    write(a.backing, addIndex(a.offset, addIndex(mulIndex(i, a.rowStride), mulIndex(j, a.colStride))), value)
+}
+
+dot(a, x) = foldIndex(a.length, 0.0) do total, index { total + at(a, index) * at(x, index) }
+matvec(a<:Matrix, x<:Vector) = compatibleMatvec(a.cols == x.length, a, x)
+matvec(failure::ArrayError, other<:Any) = failure
+matvec(other<:Any, failure::ArrayError) = failure
+matvec(left::ArrayError, right::ArrayError) = left
+compatibleMatvec(false, a<:Any, x<:Any) = ShapeMismatch
+compatibleMatvec(true, a, x) = allocatedProduct(allocate(a.rows), a, x)
+allocatedProduct(failure::ArrayError, a<:Any, x<:Any) = failure
+allocatedProduct(backing::Buffer, a, x) = matvecInto(vectorView(backing, 0, a.rows, 1), a, x)
+matvecInto(out<:Vector, a<:Matrix, x<:Vector) = checkedInto((out.length == a.rows) && (a.cols == x.length), out, a, x)
+checkedInto(false, out<:Any, a<:Any, x<:Any) = ShapeMismatch
+checkedInto(true, out, a, x) = aliasInto(sameStorage(out.backing, a.backing) || sameStorage(out.backing, x.backing) || ((out.length > 1) && (out.stride == 0)), out, a, x)
+aliasInto(true, out<:Any, a<:Any, x<:Any) = AliasOverlap
+aliasInto(false, out, a, x) = {
+    _ = foldIndex(a.rows, 0) do state, index {
+        set(out, index, dot(row(a, index), x))
+        state
+    }
+    out
+}
+
+*(a<:Matrix, x<:Vector) = matvec(a, x)
+*(failure::ArrayError, other<:Any) = failure
+*(other<:Any, failure::ArrayError) = failure
+*(left::ArrayError, right::ArrayError) = left

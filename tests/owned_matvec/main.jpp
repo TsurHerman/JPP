@@ -1,0 +1,16 @@
+using Base
+using arrays
+using storage
+
+product(y<:Vector) = {
+    check("A times x, first coordinate", at(y, 0), 14.0)
+    check("A times x, second coordinate", at(y, 1), 32.0)
+}
+product(failure::ArrayError) = check("matrix product allocated successfully", false, true)
+
+main() = {
+    A = matrix((1.0, 2.0, 3.0), (4.0, 5.0, 6.0))
+    x = vector(1.0, 2.0, 3.0)
+    y = A * x
+    product(y)
+}

@@ -1,0 +1,110 @@
+using Base
+using Base.FixedArray
+using Base.Scope
+using fixture
+
+identity(value) = value
+keep(f) = f
+resultValue(value::Handle) = read(value)
+resultValue(Failure.Denied) = 0 - 1
+choiceValue(value<:isHeld) = read(value.payload)
+choiceValue(value<:isEmpty) = 0
+
+newView(value) = {
+    owner = make(value)
+    (; data = owner, offset = 3)
+}
+newReader(value) = {
+    owner = make(value)
+    keep() do { read(owner) }
+}
+exerciseEscapes() = {
+    view = newView(40)
+    check("returned view keeps creator storage alive", read(view.data) + view.offset, 43)
+    reader = newReader(19)
+    check("returned closure keeps captured storage alive", reader(), 19)
+    check("both returned owners are live", live(), 2)
+}
+
+exerciseAliases() = {
+    owner = make(7)
+    alias = owner
+    pair = (; left = owner, right = alias)
+    nested = (pair, owner)
+    projected = nested.0.left
+    returned = identity(projected)
+    nativeAlias = aliasNative(returned)
+    check("local aliases and duplicate record fields share storage", read(pair.right), 7)
+    check("returned parameter remains usable", read(returned), 7)
+    check("native borrowed result is retained", read(nativeAlias), 7)
+    check("copies do not allocate another payload", live(), 1)
+    callbackResult = invokeTwice(identity, owner)
+    check("native callback consumer transfers its final result", read(callbackResult), 7)
+}
+
+exerciseDiscards() = {
+    make(1)
+    _ = make(2)
+    identity(make(3))
+    0
+}
+
+exerciseArrays() = {
+    seed = make(5)
+    values = vector(seed, seed)
+    mapped = map(values) do value { identity(value) }
+    check("map owns each callback result", read(at(mapped, 1)), 5)
+    zipped = zipWith(values, values) do left, right {
+        check("zip callback borrows both inputs", read(left), read(right))
+        left
+    }
+    check("zipWith transfers its callback results", read(at(zipped, 0)), 5)
+    expanded = flatMap(values) do value { vector(value, value) }
+    check("flatMap transfers every row element", read(at(expanded, 3)), 5)
+    matrix = vector(values, values)
+    transposed = transpose(matrix)
+    check("native transpose retains borrowed elements", read(at(at(transposed, 0), 1)), 5)
+    trailing = tail((seed, seed))
+    check("tuple helper retains its borrowed result", read(first(trailing)), 5)
+    folded = fold(seed, values) do total, value { make(read(total) + read(value)) }
+    check("fold owns its final accumulator", read(folded), 15)
+    check("fold releases replaced fresh accumulators", live(), 2)
+    emptyFold = fold(seed, emptyHandles()) do total, value::Handle { total }
+    check("empty fold returns an owned seed", read(emptyFold), 5)
+}
+
+exerciseSums() = {
+    owner = make(9)
+    check("success payload survives native and source returns", resultValue(identity(asResult(owner, false))), 9)
+    check("error branch carries no managed payload", resultValue(identity(asResult(owner, true))), 0 - 1)
+    check("active union payload retains its owner", choiceValue(identity(asChoice(owner, false))), 9)
+    check("inactive union branch carries no owner", choiceValue(identity(asChoice(owner, true))), 0)
+    check("branch copies share one allocation", live(), 1)
+}
+
+acquireManaged() = make(12)
+exerciseScope() = {
+    result = withResource(acquireManaged, cleanup) do resource { make(readBorrowed(resource) + 1) }
+    check("scoped body transfers an independent managed result", read(result), 13)
+    check("scoped acquisition owner is released before return", live(), 1)
+    check("explicit cleanup still runs once", cleaned(), 1)
+}
+
+main() = {
+    exerciseEscapes()
+    check("returned view and closure release at consumer exit", live(), 0)
+    exerciseAliases()
+    check("all source and native aliases release once", live(), 0)
+    clearTrace()
+    exerciseDiscards()
+    check("discarded results release in reverse creation order", trace(), 321)
+    check("discarded results leave no live owners", live(), 0)
+    exerciseArrays()
+    check("arrays and reductions release every owned element", live(), 0)
+    exerciseSums()
+    check("sum branches release their active payloads", live(), 0)
+    exerciseScope()
+    check("scope and consumer release their separate owners", live(), 0)
+    check("each created payload is finalized once", freed(), created())
+    check("allocator sees no remaining header allocations", finish(), true)
+}

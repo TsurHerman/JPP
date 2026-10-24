@@ -1,0 +1,90 @@
+# Trusted boundary: raw storage and scalar checks, without array algorithms.
+export Buffer, ArrayError, OutOfMemory, InvalidSize, ShapeMismatch, AliasOverlap
+export allocate, capacity, read, write, sameStorage, sizeProduct, addIndex, mulIndex, assertIndex, tagged, asFloat
+export allocations, destructions, liveBuffers, attempts, failAllocation, finishAllocator
+
+Buffer = zig{ jpp.Managed([]f64) }
+ArrayError = zig{ error{ OutOfMemory, InvalidSize, ShapeMismatch, AliasOverlap } }
+OutOfMemory = ArrayError.OutOfMemory
+InvalidSize = ArrayError.InvalidSize
+ShapeMismatch = ArrayError.ShapeMismatch
+AliasOverlap = ArrayError.AliasOverlap
+State = zig{ struct {
+    pub var allocator: std.heap.DebugAllocator(.{}) = .init;
+    pub var allocations: i64 = 0;
+    pub var destructions: i64 = 0;
+    pub var attempts: i64 = 0;
+    pub var fail: bool = false;
+    pub fn destroy(data: []f64) void {
+        @This().destructions += 1;
+        @This().allocator.allocator().free(data);
+    }
+} }
+
+allocate(failure::ArrayError) = failure
+allocate(count::int64) = allocateNative(count, State)
+allocateNative(count::int64, S::type) = zig{ jpp.owned(blk: {
+    const Result = error{ OutOfMemory, InvalidSize }!jpp.Managed([]f64);
+    if (count < 0) break :blk @as(Result, error.InvalidSize);
+    S.attempts += 1;
+    if (S.fail) break :blk @as(Result, error.OutOfMemory);
+    const allocator = S.allocator.allocator();
+    const data = allocator.alloc(f64, @intCast(count)) catch break :blk @as(Result, error.OutOfMemory);
+    @memset(data, 0.0);
+    const buffer = jpp.createManaged(allocator, data, S.destroy) catch {
+        allocator.free(data);
+        break :blk @as(Result, error.OutOfMemory);
+    };
+    S.allocations += 1;
+    break :blk @as(Result, buffer);
+}) }
+capacity(buffer::Buffer)::int64 = zig{ @intCast(jpp.managedValue(buffer).*.len) }
+read(buffer::Buffer, index::int64)::float64 = zig{ blk: {
+    const data = jpp.managedValue(buffer).*;
+    if (index < 0 or @as(u64, @intCast(index)) >= data.len) @panic("array storage index out of bounds");
+    break :blk data[@intCast(index)];
+} }
+write(buffer::Buffer, index::int64, value::float64)::nothing = zig{ {
+    const data = jpp.managedValue(buffer).*;
+    if (index < 0 or @as(u64, @intCast(index)) >= data.len) @panic("array storage index out of bounds");
+    data[@intCast(index)] = value;
+} }
+sameStorage(left::Buffer, right::Buffer)::bool = zig{ jpp.managedValue(left) == jpp.managedValue(right) }
+sizeProduct(left::int64, right::int64) = zig{ blk: {
+    const Result = error{InvalidSize}!i64;
+    if (left < 0 or right < 0) break :blk @as(Result, error.InvalidSize);
+    const product = @mulWithOverflow(left, right);
+    if (product[1] != 0) break :blk @as(Result, error.InvalidSize);
+    break :blk @as(Result, product[0]);
+} }
+addIndex(left::int64, right::int64)::int64 = zig{ blk: {
+    const result = @addWithOverflow(left, right);
+    if (result[1] != 0) @panic("array index addition overflow");
+    break :blk result[0];
+} }
+mulIndex(left::int64, right::int64)::int64 = zig{ blk: {
+    const result = @mulWithOverflow(left, right);
+    if (result[1] != 0) @panic("array index multiplication overflow");
+    break :blk result[0];
+} }
+assertIndex(index::int64, count::int64)::nothing = zig{ { if (index < 0 or index >= count) @panic("array logical index out of bounds"); } }
+tagged(T::type, Tag::type)::bool = zig{ blk: {
+    if (@typeInfo(T) != .@"struct") break :blk false;
+    const field_index = std.meta.fieldIndex(T, "kind") orelse break :blk false;
+    const field = @typeInfo(T).@"struct".fields[field_index];
+    if (!field.is_comptime or field.type != type) break :blk false;
+    break :blk field.defaultValue().? == Tag;
+} }
+asFloat(value::int64)::float64 = zig{ @floatFromInt(value) }
+allocations() = allocationCount(State)
+allocationCount(S::type)::int64 = zig{ S.allocations }
+destructions() = destructionCount(State)
+destructionCount(S::type)::int64 = zig{ S.destructions }
+liveBuffers() = liveCount(State)
+liveCount(S::type)::int64 = zig{ S.allocations - S.destructions }
+attempts() = attemptCount(State)
+attemptCount(S::type)::int64 = zig{ S.attempts }
+failAllocation(value::bool) = setFailure(State, value)
+setFailure(S::type, value::bool)::nothing = zig{ S.fail = value; }
+finishAllocator() = finish(State)
+finish(S::type)::bool = zig{ S.allocator.deinit() == .ok }

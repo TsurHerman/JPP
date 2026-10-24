@@ -81,19 +81,35 @@ zig run tests/.gen/runtime_inner/run.zig
 
 Runtime vector lengths select ordinary true/false methods: compute the inner
 product or return ShapeMismatch. This example motivated Boolean dispatch.
-[Runtime matrix-vector multiplication](tests/runtime_matvec/test.md) continues
-with allocated outputs, strided/transpose views, existing-output reuse and a
-caller-selected pool. Run it by replacing `runtime_inner` with `runtime_matvec`
-in those commands. Its `Base.Scope.withResource` boundary releases once and
-rejects results retaining the closing borrow. [Scoped resources](tests/scoped_resource/test.md)
-and the `scoped_*` rejection cases isolate that language promise. General
-ownership transfer and exclusive borrowing remain unbuilt.
+[Owned matrix-vector multiplication](tests/owned_matvec/test.md) continues with
+ordinary application code:
+
+```jpp
+A = matrix((1.0, 2.0, 3.0), (4.0, 5.0, 6.0))
+x = vector(1.0, 2.0, 3.0)
+y = A * x
+```
+
+Replace `runtime_inner` with `owned_matvec` in those commands to run it.
+Construction, views, traversal and multiplication live in jpp; native leaves
+allocate and access managed storage. Returned arrays, views and closures keep
+their storage alive automatically. The validation root covers runtime sizes,
+shared mutation, output reuse, failures and final cleanup. Source recursion is
+bounded test infrastructure, with no constant-stack claim.
+[Managed values](tests/managed_values/test.md) isolate the ownership contract.
+
+The earlier [scoped matvec](tests/runtime_matvec/test.md) remains a regression for
+strided views, temporary outputs and caller-selected pooling. Its
+`Base.Scope.withResource` boundary releases once and rejects results retaining
+the closing borrow. [Scoped resources](tests/scoped_resource/test.md) and the
+`scoped_*` rejection cases isolate that promise. Unique ownership and exclusive
+borrowing remain unbuilt.
 [Fixed-array linear algebra](tests/linear_algebra/test.md) and
 [the two-qubit reference](tests/quantum/test.md) provide additional mathematical
 tests, including complex interference and CHSH. Replace `runtime_inner` in the
 commands with `linear_algebra` or `quantum` to run them. All run under
-`zig build test`. Their native storage adapters leave the general collection
-and ownership model open; see [the development plan](design/workload_driven_algebra.md).
+`zig build test`. General collection representation, efficient iteration and
+ownership optimization remain open; see [the development plan](design/workload_driven_algebra.md).
 
 For a small introduction to predicate-qualified dispatch, start with
 [log labels](tests/log_labels/test.md):

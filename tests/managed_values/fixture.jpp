@@ -1,0 +1,72 @@
+export Handle, Failure, Choice, make, read, aliasNative, asResult, asChoice
+export isHeld, isEmpty, emptyHandles, created, freed, live, trace, clearTrace, finish
+export cleanup, readBorrowed, cleaned, invokeTwice
+
+State = zig{ struct {
+    pub const Payload = struct { value: i64 };
+    pub var allocator: std.heap.DebugAllocator(.{}) = .init;
+    pub var created: i64 = 0;
+    pub var freed: i64 = 0;
+    pub var trace: i64 = 0;
+    pub var cleaned: i64 = 0;
+    pub fn finalize(payload: Payload) void {
+        @This().freed += 1;
+        @This().trace = @This().trace *% 10 +% payload.value;
+    }
+} }
+Payload = State.Payload
+Handle = zig{ jpp.Managed(jpp.requireType(STATIC, "Payload")) }
+Failure = zig{ error{Denied} }
+Maybe = zig{ error{Denied}!jpp.requireType(STATIC, "Handle") }
+Choice = zig{ blk: {
+    const H = jpp.requireType(STATIC, "Handle");
+    break :blk union(enum) { held: H, empty: void };
+} }
+
+# Fresh native results transfer their existing ownership to the caller.
+make(value::int64)::Handle = makeState(State, value)
+makeState(C::type, value::int64) = zig{ blk: {
+    const result = jpp.createManaged(C.allocator.allocator(), C.Payload{ .value = value }, C.finalize) catch @panic("fixture allocation failed");
+    C.created += 1;
+    break :blk jpp.owned(result);
+} }
+read(handle)::int64 = zig{ jpp.managedValue(handle).value }
+
+# An unmarked native result borrows from its input; the boundary retains it.
+aliasNative(value) = zig{ value }
+asResult(value, fail::bool)::Maybe = zig{ if (fail) error.Denied else value }
+asChoice(value, empty::bool)::Choice = zig{ if (empty) .{ .empty = {} } else .{ .held = value } }
+isHeld(T::type) = heldType(T, Choice)
+heldType(T::type, C::type)::bool = zig{ jpp.isVariant(T, C, .held) }
+isEmpty(T::type) = emptyType(T, Choice)
+emptyType(T::type, C::type)::bool = zig{ jpp.isVariant(T, C, .empty) }
+emptyHandles() = emptyOf(Handle)
+emptyOf(T::type) = zig{ @as([0]T, .{}) }
+
+# Native callback consumers must release or transfer each owned result.
+invokeTwice(f, value) = zig{ blk: {
+    const first_result = jpp.apply(f, .{value});
+    defer jpp.release(first_result);
+    break :blk jpp.owned(jpp.apply(f, .{value}));
+} }
+
+cleanup(resource) = cleanupState(resource, State)
+cleanupState(resource, C::type)::nothing = zig{ {
+    _ = jpp.managedValue(resource.value);
+    C.cleaned += 1;
+} }
+readBorrowed(resource)::int64 = zig{ jpp.managedValue(resource.value).value }
+created() = createdState(State)
+createdState(C::type)::int64 = zig{ C.created }
+freed() = freedState(State)
+freedState(C::type)::int64 = zig{ C.freed }
+live() = liveState(State)
+liveState(C::type)::int64 = zig{ C.created - C.freed }
+trace() = traceState(State)
+traceState(C::type)::int64 = zig{ C.trace }
+clearTrace() = clearTraceState(State)
+clearTraceState(C::type)::nothing = zig{ { C.trace = 0; } }
+cleaned() = cleanedState(State)
+cleanedState(C::type)::int64 = zig{ C.cleaned }
+finish() = finishState(State)
+finishState(C::type)::bool = zig{ C.allocator.deinit() == .ok }

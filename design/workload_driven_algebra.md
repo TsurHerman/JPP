@@ -1,10 +1,11 @@
 # Developing the language through numerical workloads
 
-Status: RUNS, 2026-10-24. Runtime matvec passes 68 assertions across three
-programs; source resource scopes pass 30 checks plus fourteen rejection cases.
-`zig build test demo probes -j4 --summary all` passes 540/540 build steps and
-90/90 machinery/probe tests, including all language cases and the demo.
-General ownership, source type construction and fusion remain OPEN.
+Status: RUNS, 2026-10-24. Runtime matvec first drove scoped resources, then
+automatic shared ownership for ordinary `y = A * x`. The owned example keeps
+constructors, views, traversal and multiplication in jpp. General source type
+construction, efficient iteration, exclusive ownership and fusion remain OPEN.
+Validation: `zig build test demo probes -j4 --summary all` passes 568/568 steps
+and 92/92 machinery/probe tests, including every language case and the demo.
 
 The destination is useful tensor computation and quantum simulation. It is a
 source of requirements, not a requirement to finish a simulator before improving
@@ -146,10 +147,10 @@ belong to scope specializations rather than unique runtime invocations, which
 can conservatively reject some valid nesting. The full contract is in
 [resource scopes](resource_scopes.md).
 
-An ordinary allocating `matvec(A, x)` that returns an owner still needs a rule for
+An ordinary allocating `matvec(A, x)` that returns an owner needed a rule for
 consumption, copying, transfer and failure rollback. Simply copying a shallow
 owner struct or suppressing cleanup would leave double-release and use-after-free
-possible. That is the next ownership question exposed by the workload; scoped
+possible. That was the next ownership question exposed by the workload; scoped
 outputs do not answer it by renaming a slice as an owner.
 
 The larger storage adapter also exposed a compiler scalability limit: repeated
@@ -157,6 +158,45 @@ lexical declaration scans for fresh signature inputs exhausted Zig's default
 evaluation budget in an ordinary module. Declaration lookup now caches both
 hits and misses by lexical scope and name, preserving import order and identity.
 This does not change dispatch or raise compiler evaluation quotas.
+
+## Ordinary values expose the memory-model gap
+
+The scoped experiment still required a consumer callback around each output and
+kept traversal and view construction in native code. The useful target is:
+
+```jpp
+A = matrix((1.0, 2.0, 3.0), (4.0, 5.0, 6.0))
+x = vector(1.0, 2.0, 3.0)
+y = A * x
+```
+
+[Owned matvec](../tests/owned_matvec/test.md) now executes that source. A matrix
+or vector is an ordinary record with shape/stride metadata and an opaque managed
+backing handle. The array algorithms, including runtime folds, are source
+methods. Native code supplies allocation, checked scalar/index operations and
+memory access. Literal construction uses shrinking packs; runtime traversal uses
+explicitly annotated recursion, with no constant-stack or performance claim.
+
+The memory model is automatic shared ownership. Stored records, projections and
+closure captures retain their managed contents. Returning a value retains it
+before the function's local owners release. Copies share the allocation and
+its mutation; the last reference invokes the finalizer fixed at creation.
+Native grounds distinguish borrowed returns from explicitly transferred owned
+results. The [ownership contract](managed_values.md) applies beyond arrays.
+
+This choice makes returned transposes, row records and closures safe without
+requiring a borrow proof before ordinary numerical code can be written. It costs
+reference-count traffic and may retain recursive locals until the call unwinds.
+It does not collect cycles or make shared mutation exclusive. Scoped leases stay
+separate: putting a scoped borrow in a managed container does not permit escape.
+Those limits are explicit next experiments, not properties hidden by the fixture.
+
+Shape mismatch is checked before result allocation. Allocation errors are finite
+values handled by ordinary methods, including an explicit two-error multiplication
+case. There is no implicit propagation in dispatch. Output reuse conservatively
+rejects shared input backing; checked access still verifies logical and backing
+bounds. Independent expected results, finalizer counts and allocator leak checks
+test both the mathematics and the lifetime rule.
 
 ## Numerical and execution conventions
 
@@ -170,8 +210,9 @@ the symmetric Bell state.
 Reductions are left folds in increasing index order. There is no implicit
 promotion or reassociation. The initial scalar domain is float64 and Complex64;
 the latter means **float64 components**, not a total 64-bit complex value.
-Native iteration applies explicit callbacks, so scalar policy remains in jpp's
-captured caller context. Mathematical identities are tested in the standard
+The older native traversals and newer source folds apply explicit callbacks, so
+scalar policy remains in jpp's captured caller context. Mathematical identities
+are tested in the standard
 arithmetic context, not promised for arbitrary user replacements of operators.
 
 The Hermitian conventions agree with [Julia LinearAlgebra](https://docs.julialang.org/en/v1/stdlib/LinearAlgebra/).
@@ -185,15 +226,14 @@ are not dependencies of this implementation.
 | Requirement | Current evidence | Next experiment |
 |---|---|---|
 | Runtime decisions about shapes | Boolean method selection and explicit error results | Multiple dimension checks and structured diagnostics |
-| Runtime-sized input traversal | Borrowed native slices and callback traversal | A source iteration protocol, including empty collections and early exit |
-| Runtime-sized output storage | Runtime matvec increment: scoped output allocation and existing-output reuse | A transferable result with explicit failure rollback and consumption |
-| Ownership and views | Region-specific scoped result rejection; opaque source backing fields; checked native affine views | General aliases, exclusive writes, and escaping owned outputs |
+| Runtime-sized input traversal | Borrowed native traversal and annotated source folds | Efficient iteration, including early exit and bounded stack use |
+| Runtime-sized output storage | Ordinary returned managed vectors and existing-output reuse | General collection API and allocation policies |
+| Ownership and views | Shared managed backing, source view records and scoped lease rejection | Cycles, lifetime optimization, unique owners and exclusive writes |
 | Source type construction | Complex representation/constructor still use native grounds | Nominal record/type construction without hiding conversion policy |
 | Efficient tensor execution | Eager fixed-array operations are a reference | Measure intermediate storage, then derive a fusion/materialization interface |
 | Useful quantum scaling | Two-qubit dense reference with phase-sensitive tests | Apply a local gate to amplitude pairs selected by a runtime target |
 
-The storage experiment returns independent computed results while rejecting
-borrowed results that depend on its closing scope. A future ownership increment
-must make an allocated output survive that boundary with a clear transfer rule.
-The older resource-scope and Lean probes are evidence to consult, not proofs of
-the new source implementation or a complete jpp ownership system.
+The storage experiment now returns owned arrays and views while rejecting scoped
+borrows that depend on a closing lease. The older resource-scope and Lean probes
+are evidence to consult, not proofs of this reference-count implementation or of
+a complete exclusive-ownership system.

@@ -2427,12 +2427,197 @@ pub fn ApplyRet(comptime F: type, comptime Raw: type) type {
     return directRet(F.captured_context, F.closure_definition.body, closureBodyPack(F, closureArguments(F, Raw)));
 }
 
-/// Apply one body using its retained creation context; no method selection.
+/// Apply a callable using its retained creation context. The callable and raw
+/// arguments are borrowed for this call; the ordinary result is owned. Native
+/// consumers must transfer that result or release it after their final use.
 pub fn apply(f: anytype, raw: anytype) ApplyRet(@TypeOf(f), @TypeOf(raw)) {
     const F = @TypeOf(f);
     if (comptime isBoundWord(F)) return call(F.captured_context, F.word_name, raw);
     const args = bindValues(F.closure_definition.signature, closureArguments(F, @TypeOf(raw)), raw);
     return directExec(F.captured_context, F.closure_definition.body, closureBodyValues(f, args));
+}
+
+fn ManagedControl(comptime P: type) type {
+    return struct {
+        references: usize,
+        allocator: std.mem.Allocator,
+        payload: P,
+        finalizer: *const fn (P) void,
+    };
+}
+
+/// A shared, single-threaded owning handle. Source fields are opaque; native
+/// adapters explicitly borrow the payload through `managedValue`.
+pub fn Managed(comptime P: type) type {
+    return struct {
+        pub const Payload = P;
+        control: *ManagedControl(P),
+    };
+}
+
+pub fn isManaged(comptime T: type) bool {
+    if (@typeInfo(T) != .@"struct" or !@hasDecl(T, "Payload") or @TypeOf(T.Payload) != type) return false;
+    const fields = @typeInfo(T).@"struct".fields;
+    if (fields.len != 1 or !std.mem.eql(u8, fields[0].name, "control") or fields[0].is_comptime) return false;
+    if (@typeInfo(fields[0].type) != .pointer) return false;
+    return T == Managed(T.Payload);
+}
+
+fn ManagedPayload(comptime T: type) type {
+    if (!isManaged(T)) @compileError("jpp: managedValue requires a managed handle.");
+    return T.Payload;
+}
+
+pub fn managedValue(handle: anytype) *ManagedPayload(@TypeOf(handle)) {
+    return &handle.control.payload;
+}
+
+/// Success owns a new control and retains managed children of the supplied
+/// payload. Failure consumes nothing. The stable finalizer releases native
+/// resources; managed children are released afterward, before the control.
+pub fn createManaged(allocator: std.mem.Allocator, payload: anytype, finalizer: *const fn (@TypeOf(payload)) void) std.mem.Allocator.Error!Managed(@TypeOf(payload)) {
+    const control = try allocator.create(ManagedControl(@TypeOf(payload)));
+    control.* = .{ .references = 1, .allocator = allocator, .payload = retain(payload), .finalizer = finalizer };
+    return .{ .control = control };
+}
+
+fn Owned(comptime T: type) type {
+    return struct {
+        pub const OwnedPayload = T;
+        value: T,
+    };
+}
+
+fn isOwned(comptime T: type) bool {
+    if (@typeInfo(T) != .@"struct" or !@hasDecl(T, "OwnedPayload") or @TypeOf(T.OwnedPayload) != type) return false;
+    const fields = @typeInfo(T).@"struct".fields;
+    if (fields.len != 1 or !std.mem.eql(u8, fields[0].name, "value") or fields[0].is_comptime or fields[0].type != T.OwnedPayload) return false;
+    return T == Owned(T.OwnedPayload);
+}
+
+/// A native return transfers this owned value. Unmarked native returns borrow
+/// their contents, so the call boundary retains a copy for its source caller.
+pub fn owned(value: anytype) Owned(@TypeOf(value)) {
+    return .{ .value = value };
+}
+
+fn nativeResultType(comptime T: type) type {
+    return if (isOwned(T)) T.OwnedPayload else T;
+}
+
+fn nativeResult(value: anytype) nativeResultType(@TypeOf(value)) {
+    return if (comptime isOwned(@TypeOf(value))) value.value else retain(value);
+}
+
+fn hasManaged(comptime T: type) bool {
+    return ManagedContents(T).value;
+}
+
+fn ManagedContents(comptime T: type) type {
+    return struct {
+        const value = managedContents(T);
+    };
+}
+
+fn managedContents(comptime T: type) bool {
+    if (isManaged(T)) return true;
+    if (isBorrowed(T)) return false;
+    return switch (@typeInfo(T)) {
+        .@"struct" => |info| blk: {
+            var found = false;
+            for (info.fields) |field| {
+                if (!hasManaged(field.type)) continue;
+                if (field.is_comptime) @compileError("jpp: managed values cannot be stored in comptime fields.");
+                found = true;
+            }
+            break :blk found;
+        },
+        .@"union" => |info| blk: {
+            for (info.fields) |field| if (hasManaged(field.type)) {
+                if (info.tag_type == null) @compileError("jpp: managed values require a tagged union.");
+                break :blk true;
+            };
+            break :blk false;
+        },
+        .array => |info| info.len != 0 and hasManaged(info.child),
+        .optional => |info| hasManaged(info.child),
+        .error_union => |info| hasManaged(info.payload),
+        // Native pointers and slices are borrowed transport, not containers
+        // whose pointees are implicitly owned by every copy of the address.
+        else => false,
+    };
+}
+
+/// Retain a borrowed value and return an owned copy. Aggregates own their stored
+/// managed members; borrowed scopes and raw native pointers remain nonowning.
+pub fn retain(value: anytype) @TypeOf(value) {
+    retainContents(value);
+    return value;
+}
+
+fn retainContents(value: anytype) void {
+    const T = @TypeOf(value);
+    if (comptime !hasManaged(T)) return;
+    if (comptime isManaged(T)) {
+        if (value.control.references == std.math.maxInt(usize)) @panic("jpp: managed reference count overflow");
+        value.control.references += 1;
+    } else switch (@typeInfo(T)) {
+        .@"struct" => |info| inline for (info.fields) |field| {
+            if (comptime !field.is_comptime) retainContents(@field(value, field.name));
+        },
+        .array => for (value) |element| {
+            retainContents(element);
+        },
+        .optional => if (value) |payload| {
+            retainContents(payload);
+        },
+        .error_union => if (value) |payload| {
+            retainContents(payload);
+        } else |_| {},
+        .@"union" => switch (value) {
+            inline else => |payload| {
+                retainContents(payload);
+            },
+        },
+        else => unreachable,
+    }
+}
+
+/// Drop one owned value. Finalization uses its creation-time native callback,
+/// never the dispatch context of the last caller. Reference cycles are not
+/// collected; these counts are intentionally single-threaded.
+pub fn release(value: anytype) void {
+    const T = @TypeOf(value);
+    if (comptime !hasManaged(T)) return;
+    if (comptime isManaged(T)) {
+        const control = value.control;
+        std.debug.assert(control.references != 0);
+        control.references -= 1;
+        if (control.references == 0) {
+            const allocator = control.allocator;
+            control.finalizer(control.payload);
+            release(control.payload);
+            allocator.destroy(control);
+        }
+    } else switch (@typeInfo(T)) {
+        .@"struct" => |info| inline for (0..info.fields.len) |reverse| {
+            const field = info.fields[info.fields.len - 1 - reverse];
+            if (comptime !field.is_comptime) release(@field(value, field.name));
+        },
+        .array => |info| {
+            var i: usize = info.len;
+            while (i != 0) {
+                i -= 1;
+                release(value[i]);
+            }
+        },
+        .optional => if (value) |payload| release(payload),
+        .error_union => if (value) |payload| release(payload) else |_| {},
+        .@"union" => switch (value) {
+            inline else => |payload| release(payload),
+        },
+        else => unreachable,
+    }
 }
 
 /// A native adapter may read `.value` or derive another branded view with
@@ -2456,6 +2641,8 @@ pub fn isBorrowed(comptime T: type) bool {
 
 fn rejectBorrowExtraction(comptime T: type) void {
     if (comptime isBorrowed(T)) @compileError("jpp: scoped borrow fields are opaque.");
+    if (comptime isManaged(T)) @compileError("jpp: managed handle fields are opaque.");
+    if (comptime isOwned(T)) @compileError("jpp: native ownership markers are opaque.");
 }
 
 fn Reborrowed(comptime Parent: type, comptime Payload: type) type {
@@ -2550,11 +2737,12 @@ pub fn ScopedResourceRet(comptime F: type, comptime Acquire: type, comptime Rele
 /// Acquisition failure invokes neither callback nor release. After acquisition,
 /// release runs once on normal completion, including a returned native error.
 /// Arbitrary native adapters remain trusted: this is not general alias analysis.
-pub fn withScopedResource(f: anytype, acquire: anytype, release: anytype) ScopedResourceRet(@TypeOf(f), @TypeOf(acquire), @TypeOf(release)) {
-    const Scope = ScopedResource(@TypeOf(f), @TypeOf(acquire), @TypeOf(release));
+pub fn withScopedResource(f: anytype, acquire: anytype, cleanup: anytype) ScopedResourceRet(@TypeOf(f), @TypeOf(acquire), @TypeOf(cleanup)) {
+    const Scope = ScopedResource(@TypeOf(f), @TypeOf(acquire), @TypeOf(cleanup));
     const owner = if (comptime @typeInfo(Scope.AcquiredType) == .error_union) try apply(acquire, .{}) else apply(acquire, .{});
+    defer release(owner);
     const borrow = Scope.BorrowType{ .value = owner };
-    defer apply(release, .{borrow});
+    defer apply(cleanup, .{borrow});
     return apply(f, .{borrow});
 }
 
@@ -2584,6 +2772,7 @@ fn fieldAt(s: anytype, comptime i: usize) fieldTypeAt(@TypeOf(s), i) {
 const ValueInfo = struct { T: type, value: ?*const anyopaque = null };
 
 fn staticInfo(comptime value: anytype) ValueInfo {
+    if (hasManaged(@TypeOf(value))) @compileError("jpp: managed values cannot be stored in comptime fields.");
     return .{ .T = @TypeOf(value), .value = @ptrCast(&value) };
 }
 
@@ -2592,6 +2781,7 @@ fn staticValue(comptime info: ValueInfo) info.T {
 }
 
 fn fieldInfo(comptime f: std.builtin.Type.StructField) ValueInfo {
+    if (f.is_comptime and hasManaged(f.type)) @compileError("jpp: managed values cannot be stored in comptime fields.");
     return .{ .T = f.type, .value = if (f.is_comptime) f.default_value_ptr else null };
 }
 
@@ -2935,7 +3125,7 @@ fn methodRet(comptime xctx: anytype, comptime m: Method, comptime B: type) type 
     if (m.ret_variable) |v| return typeOfVar(m.signature, B, v) orelse @compileError("jpp: unbound return type variable.");
     if (m.ret) |T| return T; // declared wins
     return switch (m.body) {
-        .ground => |G| G.Ret(B), // inferred across the boundary (@TypeOf mirror)
+        .ground => |G| nativeResultType(G.Ret(B)), // the transfer marker is native-only
         .ops => |flat| flatRet(xctx, flat, B),
     };
 }
@@ -3003,12 +3193,14 @@ fn exec(comptime ctx: anytype, comptime flat: Flat, bound: anytype) flatRet(ctx,
     const B = @TypeOf(bound);
     const infos = comptime localInfo(ctx, flat, B);
     var locals: infoPack(&infos) = undefined;
+    var initialized: usize = 0;
+    defer releaseLocals(&locals, initialized);
     inline for (flat.ops, 0..) |op, i| {
         // Static results need no value storage, but calls may still have
         // runtime effects before returning a static field. Execute those calls.
         if (comptime infos[i].value == null or ((op.kind == .call or op.kind == .apply) and infos[i].T != type)) {
             if (comptime op.kind == .project) {
-                @field(locals, std.fmt.comptimePrint("{d}", .{i})) = @field(refValue(op.args[0], bound, locals), op.field);
+                @field(locals, std.fmt.comptimePrint("{d}", .{i})) = retain(@field(refValue(op.args[0], bound, locals), op.field));
             } else {
                 const Raw = argPack(op, B, &infos);
                 var raw: Raw = undefined;
@@ -3021,24 +3213,38 @@ fn exec(comptime ctx: anytype, comptime flat: Flat, bound: anytype) flatRet(ctx,
                     }
                 }
                 const value = switch (comptime op.kind) {
-                    .pack => raw,
+                    .pack => retain(raw),
                     .call => call(ctx, op.callee, raw),
                     .apply => apply(refValue(op.target.?, bound, locals), raw),
-                    .closure => infos[i].T{ .captures = raw },
+                    .closure => infos[i].T{ .captures = retain(raw) },
                     .bind_word, .word_value, .project => unreachable,
                 };
-                if (comptime infos[i].value == null) @field(locals, std.fmt.comptimePrint("{d}", .{i})) = value;
+                if (comptime infos[i].value == null) @field(locals, std.fmt.comptimePrint("{d}", .{i})) = value else release(value);
             }
         }
+        initialized = i + 1;
     }
     const result = comptime refInfo(flat.result, B, &infos);
     if (comptime result.value != null) return staticValue(result);
-    return refValue(flat.result, bound, locals);
+    return retain(refValue(flat.result, bound, locals));
+}
+
+fn releaseLocals(locals: anytype, initialized: usize) void {
+    const fields = @typeInfo(@TypeOf(locals.*)).@"struct".fields;
+    inline for (0..fields.len) |reverse| {
+        const i = fields.len - 1 - reverse;
+        const field = fields[i];
+        if (comptime !field.is_comptime) {
+            if (i < initialized) release(@field(locals.*, field.name));
+        }
+    }
 }
 
 /// THE call: collapse, resolve, bind, interpret. entering a resolved
 /// method, the effective context is caller ++ home STATIC (dedup,
 /// caller ahead) — context reaches downward and accumulates.
+/// Arguments are borrowed; the ordinary result is owned, including when a
+/// source body returns an argument alias. Native callers must transfer or drop it.
 pub fn call(comptime ctx: anytype, comptime word: []const u8, raw: anytype) RetOf(ctx, word, @TypeOf(raw)) {
     const c = comptime canon(ctx, word);
     if (comptime bridgeField(c, word, @TypeOf(raw))) |i| return bridgeCall(c, c, word, raw, i, false);
@@ -3053,7 +3259,7 @@ pub fn call(comptime ctx: anytype, comptime word: []const u8, raw: anytype) RetO
     };
     const bound = bindValues(r.m.signature, r.B, raw);
     if (comptime r.m.body == .ground) {
-        return r.m.body.ground.run(bound); // axioms take no context
+        return nativeResult(r.m.body.ground.run(bound)); // axioms take no context
     } else {
         return exec(comptime extendAll(c, StaticOf(r.m.declaration_home orelse r.home)), r.m.body.ops, bound);
     }
@@ -3061,13 +3267,14 @@ pub fn call(comptime ctx: anytype, comptime word: []const u8, raw: anytype) RetO
 
 /// delegation: M.f(x) — resolve the word in M's context (selection),
 /// execute with the caller's accumulated context (propagation).
+/// As with call/apply, arguments are borrowed and the result is owned.
 pub fn delegate(comptime rctx: anytype, comptime xctx: anytype, comptime word: []const u8, raw: anytype) DelegateRet(rctx, xctx, word, @TypeOf(raw)) {
     if (comptime bridgeFieldIn(rctx, xctx, word, @TypeOf(raw))) |i| return bridgeCall(rctx, xctx, word, raw, i, true);
     const r = comptime resolve(rctx, word, @TypeOf(raw)) orelse
         @compileError("jpp: no method '" ++ word ++ "' in delegated context");
     const bound = bindValues(r.m.signature, r.B, raw);
     if (comptime r.m.body == .ground) {
-        return r.m.body.ground.run(bound);
+        return nativeResult(r.m.body.ground.run(bound));
     } else {
         return exec(comptime extendAll(xctx, StaticOf(r.m.declaration_home orelse r.home)), r.m.body.ops, bound);
     }
@@ -4797,4 +5004,93 @@ test "scoped resource can return an outer borrow and preserves an infallible res
     try std.testing.expect(@TypeOf(result) == Outer);
     try std.testing.expectEqual(@as(i64, 9), result.value.*);
     try std.testing.expectEqual(@as(usize, 1), releases);
+}
+
+test "managed ownership follows stored aggregates but not borrowed addresses" {
+    const NativePayload = struct { finalized: *usize };
+    const Finish = struct {
+        fn run(payload: NativePayload) void {
+            payload.finalized.* += 1;
+        }
+        fn parent(_: Managed(NativePayload)) void {}
+    };
+    const M = Managed(NativePayload);
+    const Fake = struct {
+        pub const Payload = i64;
+        control: *anyopaque,
+    };
+    try std.testing.expect(isManaged(M));
+    try std.testing.expect(!isManaged(Fake));
+    var finalized: usize = 0;
+    var handle = try createManaged(std.testing.allocator, NativePayload{ .finalized = &finalized }, Finish.run);
+    const Sum = union(enum) { owner: M, number: i64 };
+    const aggregate = retain(.{ .optional = @as(?M, handle), .result = @as(error{Failed}!M, handle), .sum = Sum{ .owner = handle }, .array = [_]M{handle} });
+    try std.testing.expectEqual(@as(usize, 5), handle.control.references);
+    const address = retain(&handle);
+    const borrowed = retain(Borrowed(struct {}, M){ .value = handle });
+    release(address);
+    release(borrowed);
+    try std.testing.expectEqual(@as(usize, 5), handle.control.references);
+    var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{ .fail_index = 0 });
+    try std.testing.expectError(error.OutOfMemory, createManaged(failing.allocator(), handle, Finish.parent));
+    try std.testing.expectEqual(@as(usize, 5), handle.control.references);
+    try std.testing.expectEqual(@as(usize, 0), finalized);
+    release(handle);
+    release(aggregate);
+    try std.testing.expectEqual(@as(usize, 1), finalized);
+}
+
+test "managed ANF results own captures and aliases and discard locals in reverse order" {
+    const Payload = struct { trace: *usize, id: usize };
+    const M = Managed(Payload);
+    const Finish = struct {
+        fn run(payload: Payload) void {
+            payload.trace.* = payload.trace.* * 10 + payload.id;
+        }
+    };
+    const New = struct {
+        pub fn Ret(comptime _: type) type {
+            return Owned(M);
+        }
+        pub fn run(b: anytype) Owned(M) {
+            return owned(createManaged(std.testing.allocator, Payload{ .trace = b.trace, .id = @intCast(b.id) }, Finish.run) catch unreachable);
+        }
+    };
+    const Alias = struct {
+        pub fn Ret(comptime _: type) type {
+            return M;
+        }
+        pub fn run(b: anytype) M {
+            return b.value;
+        }
+    };
+    const callback = ClosureDef{ .id = "managed.capture", .signature = &.{}, .captures = &.{"value"}, .body = .{ .ops = &.{}, .result = .{ .param = 0 } } };
+    const Module = struct {
+        pub const make = MultiMethod("make", &.{.{ .name = "make", .signature = &.{ .{ .name = "trace", .qual = .bare }, .{ .name = "id", .qual = .bare } }, .body = .{ .ground = New } }});
+        pub const alias = MultiMethod("alias", &.{.{ .name = "alias", .signature = &.{.{ .name = "value", .qual = .bare }}, .body = .{ .ground = Alias } }});
+        pub const capture = MultiMethod("capture", &.{.{ .name = "capture", .signature = &.{.{ .name = "trace", .qual = .bare }}, .body = .{ .ops = .{ .ops = &.{
+            .{ .callee = "make", .args = &.{ .{ .param = 0 }, .{ .lit_i = 7 } } },
+            .{ .kind = .pack, .args = &.{ .{ .local = 0 }, .{ .local = 0 } } },
+            .{ .kind = .project, .field = "0", .args = &.{.{ .local = 1 }} },
+            .{ .callee = "alias", .args = &.{.{ .local = 2 }} },
+            .{ .kind = .closure, .closure = &callback, .args = &.{.{ .local = 3 }} },
+        }, .result = .{ .local = 4 } } } }});
+        pub const discard = MultiMethod("discard", &.{.{ .name = "discard", .signature = &.{.{ .name = "trace", .qual = .bare }}, .body = .{ .ops = .{ .ops = &.{
+            .{ .callee = "make", .args = &.{ .{ .param = 0 }, .{ .lit_i = 1 } } },
+            .{ .callee = "make", .args = &.{ .{ .param = 0 }, .{ .lit_i = 2 } } },
+        }, .result = .{ .lit_i = 0 } } } }});
+    };
+    var trace: usize = 0;
+    const f = call(.{Module}, "capture", .{&trace});
+    try std.testing.expectEqual(@as(usize, 0), trace);
+    const value = apply(f, .{});
+    try std.testing.expectEqual(@as(usize, 2), value.control.references);
+    release(f);
+    try std.testing.expectEqual(@as(usize, 7), managedValue(value).id);
+    try std.testing.expectEqual(@as(usize, 1), value.control.references);
+    release(value);
+    try std.testing.expectEqual(@as(usize, 7), trace);
+    trace = 0;
+    try std.testing.expectEqual(@as(i64, 0), call(.{Module}, "discard", .{&trace}));
+    try std.testing.expectEqual(@as(usize, 21), trace);
 }

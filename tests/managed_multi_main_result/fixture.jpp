@@ -1,0 +1,13 @@
+export make
+
+make(value::int64) = zig{ blk: {
+    const Finalize = struct {
+        fn run(_: i64) void {
+            std.debug.assert(jpp.test_failures > 0);
+            jpp.test_failures -= 1;
+        }
+    };
+    const result = jpp.createManaged(std.heap.page_allocator, value, Finalize.run) catch unreachable;
+    jpp.testFail();
+    break :blk jpp.owned(result);
+} }

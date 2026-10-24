@@ -8,7 +8,8 @@ applies it to real allocation, affine views and pooling. `zig build scope-probe`
 rejection check. It is also part of `zig build probes`. Source callable values now
 RUN via [do blocks](callables.md), added 2026-10-23. Runtime matrix-vector
 multiplication now motivates the source boundary described below. General
-ownership and exclusive borrowing remain OPEN. Neither interface gives ordinary
+exclusive ownership and borrowing remain OPEN; [managed values](managed_values.md)
+separately support shared owned returns. Neither interface gives ordinary
 Zig grounds ambient access to caller context.
 
 ## The useful split
@@ -123,9 +124,12 @@ This is a structural result-boundary rule with trusted native adapters. It does
 not prove absence of aliases stored by native effects, exclusive access, linear
 ownership, or correct behavior of an arbitrary release implementation. Native
 code can erase a marker or leak a raw pointer; such code is outside this promise.
-Source closures still copy captures shallowly. Returning a transferable owner
-needs an explicit consumption and rollback contract; copying an owner struct or
-silently skipping release would not implement it.
+Source closures still copy captures shallowly. Managed captures now retain their
+backing under the separate shared-ownership contract. An independent managed
+body result can return, while a managed container holding the current scoped
+borrow is still rejected. The primitive drops its managed acquisition reference
+after explicit cleanup; cleanup must not manually consume that borrowed reference.
+Raw-pointer ownership is not inferred from a shallow struct copy.
 
 The primitive releases at lexical scope exit. It does not move cleanup to the
 last use, and the isolated Lean probe does not prove this new implementation.

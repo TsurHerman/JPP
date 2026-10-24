@@ -53,8 +53,9 @@ Status of the major features:
 | value predicates and classifier comparisons in `where`, evaluated from known branch facts | RUNS (log_labels, enum_guard_order, value_guard_variant; guard rejection cases) |
 | native error sets and error unions use the same injected dispatch mechanism | RUNS (error_dispatch; error coverage, open-set and result rejection cases) |
 | exact Boolean patterns and demand-driven Boolean dispatch | RUNS (bool_dispatch, runtime_inner; bool_* rejection cases); runtime scalar guards remain OPEN |
-| fixed-array complex algebra and a two-qubit reference calculation | RUNS (fixed_array, linear_algebra, quantum); general tensor storage and ownership remain OPEN |
-| runtime-sized matrix-vector multiplication with strided views, scoped allocation and reuse | RUNS (runtime_matvec); native storage adapter, general array ABI and transferred ownership remain OPEN |
+| fixed-array complex algebra and a two-qubit reference calculation | RUNS (fixed_array, linear_algebra, quantum); general tensor storage remains OPEN |
+| runtime-sized matrix-vector multiplication with strided views, scoped allocation and reuse | RUNS (runtime_matvec); retained as a scoped-resource regression |
+| ordinary `y = A * x`, source array/view algorithms, and automatically retained backing storage | RUNS (owned_matvec); general array ABI and efficient iteration remain OPEN |
 | predicate quals in SLOT position: `x<:Integer` ≡ `x::T where Integer(T)`, same rung | RUNS (where_gate, order_refines) |
 | ambiguity-at-the-call error, export gating | RUNS (negative cases: compile must fail) |
 | declarations distinguish defined values, annotated inputs, fresh binders, and anonymous inputs | RUNS (declaration_names, unused_ground; negative: undeclared_order, unused_input, unused_untyped_ground, unused_anonymous) |
@@ -74,8 +75,9 @@ Status of the major features:
 | comptime `for` generating methods (staged codegen), promotion/convert corpus, braces in surface | RATIFIED — design notebook; surface unbuilt |
 | repeated type binder = identity; `where T == S` = mutual direct relation; all predicate conjuncts participate in dominance | RUNS (type_bindings, where_gate, gate_conjunction; negative: pointwise_gap) |
 | tiering & hot-swap, symbol-name-as-cache-key, sessions | RATIFIED (soprobe touches the dlsym venue) |
-| memory model, threading, stdlib strategy, tensors, macros, ledger tooling | OPEN (§11) |
-| dispatched resource cleanup and opaque scoped borrows with structural result rejection | RUNS (Base.Scope, scoped_resource and scoped_* rejection cases); general ownership contracts remain OPEN |
+| shared ownership of managed values, including returned views and closure captures | RUNS (managed_values and managed_* cases); single-thread reference counting, lexical cleanup, trusted native adapters |
+| ownership optimization, exclusive mutation, threading, stdlib strategy, tensors, macros, ledger tooling | OPEN (§11) |
+| dispatched resource cleanup and opaque scoped borrows with structural result rejection | RUNS (Base.Scope, scoped_resource and scoped_* rejection cases); exclusive lease contracts remain OPEN |
 | proof-directed mutable views and last-use cleanup insertion | VALIDATED isolated [Lean/native probe](spike/lean_borrows/README.md); caller pooling, non-escape checks and modeled error cleanup; language integration remains OPEN |
 | export-only word declarations, imported re-exports, and lexical call/gate checks | RUNS (declaration_tunnel, reexport_chain, override; undeclared and missing-implementation negatives); typed contracts remain OPEN |
 
@@ -947,8 +949,39 @@ The whole surface reduces to one mechanism:
   the full effective context on paths that construct these callable values.
   Dependency and lexical checks include dormant nested bodies. Application alone
   does not split enums; inner dispatch and type-valued results retain their normal
-  demands. Captures are not a borrow checker or shared mutable function statics.
+  demands. Captures retain managed contents under the ownership rule below;
+  raw pointers remain borrowed. This does not establish exclusive access or
+  shared mutable function statics.
   See [the complete callable contract](design/callables.md).
+- **Managed values (RUNS, 2026-10-24).** Materialized source values own their
+  managed contents. Parameters and temporary argument packs borrow; returning
+  a parameter, field, view or closure retains an owned result. Local names alias
+  ANF values without creating extra owners. Record/tuple construction, projection
+  and closure capture retain copied references. On ordinary function exit, the
+  result is retained before locals are released in reverse creation order,
+  including discarded results and error returns. The generated driver releases
+  each `main` result. This permits ordinary `y = A * x` and returned views without
+  a consumer callback around every allocation.
+
+  `jpp.Managed(Payload)` is an authenticated opaque handle to shared storage.
+  Copies share contents; the final reference invokes its creation-time finalizer
+  and frees its control block. Ownership follows stored aggregates, arrays,
+  optional values and active sum payloads. It stops at raw native pointers/slices
+  and scoped `Borrowed` values. Live managed static fields and untagged unions
+  containing managed references are rejected. A managed container cannot hide
+  a scoped borrow from the existing escape check.
+
+  Native grounds borrow inputs. Unmarked returns are retained; `jpp.owned(value)`
+  transfers an existing owned result without another retain. Native `jpp.call`
+  and `jpp.apply` return owned values, so callback adapters must transfer or release
+  them. Normal source code does not balance references manually. Finalizers release
+  raw resources; the core then releases inline managed payload children.
+
+  This increment uses single-thread reference counts, shared mutation and lexical
+  cleanup. Cycles are not collected. Allocator lifetimes, raw pointer escapes and
+  native ownership bookkeeping remain trusted. Unique owners, exclusive writes,
+  last-use cleanup and constant-stack source iteration remain OPEN.
+  [Ownership contract and limits](design/managed_values.md).
 - **Scoped resources (RUNS, 2026-10-24).** Explicit `using Base.Scope`
   supplies `withResource(acquire, release) do resource { body }`. Acquisition is
   a zero-argument callable invoked inside the scope. The overload
@@ -968,8 +1001,10 @@ The whole surface reduces to one mechanism:
   specialization, so repeated dynamic invocations can be conservatively conflated.
   This is a checked result boundary, not linear ownership, exclusive borrowing,
   or a proof about native code storing or erasing aliases. Cleanup is lexical;
-  general transfer, last-use placement, panic unwinding and asynchronous lifetimes
-  remain unbuilt. [Scope contract and limits](design/resource_scopes.md).
+  last-use placement, panic unwinding and asynchronous lifetimes remain unbuilt.
+  Managed acquisitions release their owned reference after explicit cleanup;
+  independent managed body results can return. Scoped borrows still cannot escape.
+  [Scope contract and limits](design/resource_scopes.md).
 - **Overridable definition operator (RATIFIED direction, 2026-09-18; unbuilt).**
   The eventual `=` word covers both value bindings (`x = expression`) and method
   definitions (`f(x) = body`). The agreed protocol dispatches on the kind of
@@ -1443,8 +1478,15 @@ print/algebra demo):
   with runtime allocation, checked affine views, output reuse and caller-selected
   pooling. The row contraction remains source code. Its `Base.Scope` boundary
   rejects results retaining a closing borrow while accepting independent values
-  and outer-region views. Native storage adapters remain trusted; transferred
-  ownership and general exclusive borrowing are separate unresolved contracts.
+  and outer-region views. Native storage adapters remain trusted.
+- [Owned matrix-vector multiplication](tests/owned_matvec/test.md) writes
+  `y = A * x` directly in `main`. Constructors, row/transpose views, runtime
+  traversal and contraction are source methods. Native leaves allocate managed
+  backing storage and check scalar/index access. Returned views and closures keep
+  their backing alive; errors and shape checks remain explicit ordinary methods.
+  Shared mutation is observable, and output reuse conservatively rejects aliases.
+  This is a bounded float64 workload, not a general tensor ABI or scalable loop
+  implementation.
 - Validated behaviors, from TEXT: exact/bare dispatch, generic methods
   flowing through ground arithmetic per element type, blocks/sequencing,
   literals as typed data, return inference through jpp bodies AND across
@@ -1488,7 +1530,9 @@ print/algebra demo):
   experiment exposed the need to test runtime dimensions; the resulting inner
   product case drove Boolean dispatch into the active language. Runtime matvec
   next exposed scoped allocation and view escape, motivating the scoped-borrow
-  result boundary. The [experiment, criticism, and next gaps](design/workload_driven_algebra.md)
+  result boundary. Requiring callbacks around every output then exposed the need
+  for ordinary owned returns; shared managed values now support `y = A * x`.
+  The [experiment, criticism, and next gaps](design/workload_driven_algebra.md)
   distinguish runnable libraries from unresolved storage and ownership choices.
   Continue writing the promise catalog (`tests/README.md`) into executable claims. The
   negative-compile harness RUNS (`expect.err` in a case folder:
@@ -1501,10 +1545,12 @@ print/algebra demo):
   parts as jpp modules (candidates: the numeric tower is already ours;
   collections and IO are the real question, and the answer interacts
   with the memory model below).
-- Memory model (RC+elision vs ownership inference; allocation as a
-  context-dispatched open function is the candidate frame). Runtime matrix-vector
-  multiplication now exercises output buffers, strided views, reuse and escape
-  cases through the source scoped-borrow boundary above.
+- Memory-model extensions: single-thread shared ownership with lexical cleanup
+  now RUNS for managed values (§6). Runtime matrix-vector multiplication exercises
+  owned output buffers, surviving views and captures, reuse and failure cleanup.
+  Last-use placement, reference-count elision, cycles, exclusive mutation and
+  concurrent sharing remain OPEN. Allocation remains an ordinary word; a native
+  adapter fixes the finalizer when creating each control block.
   Reference points: Thorin/MimIR thread an
   explicit machine-state value through effectful ops (`%mem.M`, the
   functional store) — also the frame in which `var` (mutation) must be
@@ -1515,8 +1561,9 @@ print/algebra demo):
   nested/error exits and cleanup overrides. This is deterministic cleanup, not
   lifetime checking: escaping views remain possible in that older probe. The
   source scope increment separately checks region-bearing result types and
-  hides backing fields; full ownership contracts remain OPEN. Native grounds
-  retain their existing context-free, trusted boundary.
+  hides backing fields. Managed ownership supplies a separate rule for ordinary
+  owned returns; it does not extend a scoped lease. Native grounds retain their
+  context-free, trusted boundary and now obey the explicit return-ownership ABI.
 - Tensors design remains OPEN. The former `tensors.jpp` sketch is in history;
   [fixed algebra and runtime inner products](design/workload_driven_algebra.md)
   are current workload evidence, not a general tensor implementation. Direction (from

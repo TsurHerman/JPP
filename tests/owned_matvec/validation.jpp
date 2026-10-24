@@ -1,0 +1,137 @@
+using Base
+using arrays
+using storage
+
+status(value<:Matrix) = 0
+status(value<:Vector) = 0
+status(ShapeMismatch) = 1
+status(OutOfMemory) = 2
+status(InvalidSize) = 3
+status(AliasOverlap) = 4
+
+expectPair(y<:Vector, firstValue, secondValue) = {
+    check("returned vector first value", at(y, 0), firstValue)
+    check("returned vector second value", at(y, 1), secondValue)
+}
+expectPair(failure::ArrayError, firstValue<:Any, secondValue<:Any) = check("vector construction succeeded", false, true)
+
+runtimeCase(r::int64, c::int64) = {
+    A = generateMatrix(r, c) do i, j { asFloat(i * c + j + 1) }
+    x = generateVector(c) do j { asFloat(j + 1) }
+    expectRuntime(A * x, r, c)
+}
+expectRuntime(y<:Vector, r, c) = {
+    _ = foldIndex(r, 0) do state, i {
+        expected = asFloat(i * c) * (asFloat(c * (c + 1)) / 2.0) + asFloat(c * (c + 1) * (2 * c + 1)) / 6.0
+        check("runtime row matches closed-form contraction", at(y, i), expected)
+        state
+    }
+    check("runtime output dimension", length(y), r)
+}
+expectRuntime(failure::ArrayError, r<:Any, c<:Any) = check("runtime construction succeeded", false, true)
+
+returnedProduct() = matrix((1.0, 2.0, 3.0), (4.0, 5.0, 6.0)) * vector(1.0, 2.0, 3.0)
+returnedTranspose() = transpose(matrix((1.0, 2.0, 3.0), (4.0, 5.0, 6.0)))
+inspectTranspose(a<:Matrix) = {
+    check("transpose outlives its creating matrix binding", at(a, 2, 1), 6.0)
+    check("transpose keeps exchanged dimensions", rows(a), 3)
+    expectPair(transpose(a) * vector(1.0, 2.0, 3.0), 14.0, 32.0)
+}
+inspectTranspose(failure::ArrayError) = check("transpose allocation succeeded", false, true)
+
+keep(f) = f
+returnedReader() = captureReader(matrix((1.0, 2.0, 3.0), (4.0, 5.0, 6.0)))
+captureReader(a<:Matrix) = keep() do i, j { at(a, i, j) }
+captureReader(failure::ArrayError) = failure
+inspectReader(f<:Function) = check("returned closure keeps its captured matrix alive", f(1, 2), 6.0)
+inspectReader(failure::ArrayError) = check("captured matrix allocation succeeded", false, true)
+
+returnedViews() = pairViews(matrix((1.0, 2.0, 3.0), (4.0, 5.0, 6.0)))
+pairViews(a<:Matrix) = (; transposed = transpose(a), first = row(a, 0))
+pairViews(failure::ArrayError) = failure
+inspectViews(views) = {
+    set(views.first, 1, 91.0)
+    check("returned record views deliberately share storage", at(views.transposed, 1, 0), 91.0)
+    check("other shared coordinates remain intact", at(views.transposed, 2, 1), 6.0)
+}
+inspectViews(failure::ArrayError) = check("shared views allocated successfully", false, true)
+
+reuse(out<:Vector, a<:Matrix, x<:Vector) = {
+    expectPair(matvecInto(out, a, x), 14.0, 32.0)
+    expectPair(matvecInto(out, a, broadcast(x)), 6.0, 15.0)
+    check("writable broadcast output is rejected", status(matvecInto(broadcast(out), a, x)), 4)
+    check("rejected aliasing output remains unchanged", at(out, 1), 15.0)
+    check("existing output length is checked before aliasing or writes", status(matvecInto(row(a, 0), a, x)), 1)
+}
+reuse(out<:Any, a<:Any, x<:Any) = check("reuse inputs allocated successfully", false, true)
+aliasCase(a<:Matrix, x<:Vector) = {
+    check("output sharing matrix allocation is rejected", status(matvecInto(row(a, 0), a, x)), 4)
+    check("alias rejection precedes writes", at(a, 0, 0), 1.0)
+}
+aliasCase(a<:Any, x<:Any) = check("alias test inputs allocated successfully", false, true)
+mismatch(a<:Matrix, x<:Vector) = {
+    before = attempts()
+    check("shape mismatch is returned", status(a * x), 1)
+    check("shape mismatch occurs before allocation", attempts(), before)
+}
+mismatch(a<:Any, x<:Any) = check("mismatch test inputs allocated successfully", false, true)
+
+Trace = zig{ struct { pub var calls: i64 = 0; } }
+tick() = tickNative(Trace)
+tickNative(T::type)::nothing = zig{ T.calls += 1; }
+ticks() = readTicks(Trace)
+readTicks(T::type)::int64 = zig{ T.calls }
+failureCase(a<:Matrix, x<:Vector) = {
+    before = allocations()
+    failAllocation(true)
+    check("product preserves allocation error", status(a * x), 2)
+    check("generator preserves allocation error", status(generateVector(4) do i { tick(); asFloat(i) }), 2)
+    check("failed allocation runs no generator callback", ticks(), 0)
+    check("failed allocation creates no managed owner", allocations(), before)
+    failAllocation(false)
+    check("two error operands have explicit forwarding", status(OutOfMemory * ShapeMismatch), 2)
+    check("named matvec also forwards two errors explicitly", status(matvec(OutOfMemory, ShapeMismatch)), 2)
+}
+failureCase(a<:Any, x<:Any) = check("failure test inputs allocated successfully", false, true)
+
+emptyVector(x<:Vector) = check("empty literal vector has zero length", length(x), 0)
+emptyVector(failure::ArrayError) = check("empty vector allocated successfully", false, true)
+emptyMatrix(a<:Matrix) = {
+    check("empty literal matrix has zero rows", rows(a), 0)
+    check("empty literal matrix has zero columns", columns(a), 0)
+}
+emptyMatrix(failure::ArrayError) = check("empty matrix allocated successfully", false, true)
+
+exercise() = {
+    check("scalar multiplication retains ordinary dispatch", 2.0 * 3.0, 6.0)
+    runtimeCase(2, 3)
+    runtimeCase(3, 2)
+    runtimeCase(0, 3)
+    runtimeCase(3, 0)
+    runtimeCase(12, 24)
+    emptyVector(vector())
+    emptyMatrix(matrix())
+    expectPair(returnedProduct(), 14.0, 32.0)
+    expectPair(matvec(matrix((1.0, 2.0, 3.0), (4.0, 5.0, 6.0)), vector(1.0, 2.0, 3.0)), 14.0, 32.0)
+    inspectTranspose(returnedTranspose())
+    inspectReader(returnedReader())
+    inspectViews(returnedViews())
+    reuse(vector(0.0, 0.0), matrix((1.0, 2.0, 3.0), (4.0, 5.0, 6.0)), vector(1.0, 2.0, 3.0))
+    aliasCase(matrix((1.0, 2.0), (3.0, 4.0)), vector(1.0, 2.0))
+    mismatch(matrix((1.0, 2.0, 3.0), (4.0, 5.0, 6.0)), vector(1.0, 2.0))
+    before = attempts()
+    check("ragged literal rows are rejected", status(matrix((1.0, 2.0), (3.0,))), 1)
+    check("ragged rows do not allocate", attempts(), before)
+    check("negative dimensions are ordinary errors", status(generateVector(0 - 1) do i<:Any { 0.0 }), 3)
+    check("shape multiplication overflow is an ordinary error", status(generateMatrix(9223372036854775807, 2) do i<:Any, j<:Any { 0.0 }), 3)
+    check("invalid dimensions never attempt allocation", attempts(), before)
+    failureCase(matrix((1.0, 2.0), (3.0, 4.0)), vector(1.0, 2.0))
+}
+
+main() = {
+    check("earlier program released its array locals", liveBuffers(), 0)
+    exercise()
+    check("returned arrays, views and closures all release after use", liveBuffers(), 0)
+    check("each successful allocation is destroyed exactly once", destructions(), allocations())
+    check("native allocator sees no payload or control block leaks", finishAllocator(), true)
+}

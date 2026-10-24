@@ -1,0 +1,9 @@
+using Base.Scope
+
+acquire()::int64 = 7
+cleanup(resource)::nothing = zig{ { _ = resource.value; } }
+box(value) = zig{ blk: {
+    const Finalize = struct { fn run(_: @TypeOf(value)) void {} };
+    break :blk jpp.owned(jpp.createManaged(std.heap.page_allocator, value, Finalize.run) catch unreachable);
+} }
+main() = withResource(acquire, cleanup) do resource { box(resource) }

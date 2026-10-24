@@ -22,7 +22,7 @@ map(f, a) = zig{
         const R = @TypeOf(jpp.apply(f, .{a[0]}));
         var result: [A.array.len]R = undefined;
         for (a, 0..) |value, i| result[i] = jpp.apply(f, .{value});
-        break :blk result;
+        break :blk jpp.owned(result);
     }
 }
 
@@ -36,7 +36,7 @@ zipWith(f, a, b) = zig{
         const R = @TypeOf(jpp.apply(f, .{ a[0], b[0] }));
         var result: [A.array.len]R = undefined;
         for (a, b, 0..) |left, right, i| result[i] = jpp.apply(f, .{ left, right });
-        break :blk result;
+        break :blk jpp.owned(result);
     }
 }
 
@@ -46,12 +46,16 @@ fold(f, initial, a) = zig{
     blk: {
         const A = @typeInfo(@TypeOf(a));
         if (A != .array) @compileError("FixedArray.fold requires a native fixed array");
-        if (A.array.len == 0) break :blk initial;
+        if (A.array.len == 0) break :blk jpp.owned(jpp.retain(initial));
         const R = @TypeOf(jpp.apply(f, .{ initial, a[0] }));
         if (R != @TypeOf(initial)) @compileError("FixedArray.fold callback must preserve the accumulator type");
-        var result = initial;
-        for (a) |value| result = jpp.apply(f, .{ result, value });
-        break :blk result;
+        var result = jpp.retain(initial);
+        for (a) |value| {
+            const next = jpp.apply(f, .{ result, value });
+            jpp.release(result);
+            result = next;
+        }
+        break :blk jpp.owned(result);
     }
 }
 
@@ -70,7 +74,7 @@ flatMap(f, a) = zig{
             const values = jpp.apply(f, .{value});
             for (values, 0..) |item, j| result[i * row.array.len + j] = item;
         }
-        break :blk result;
+        break :blk jpp.owned(result);
     }
 }
 

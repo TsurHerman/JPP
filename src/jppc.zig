@@ -1978,12 +1978,12 @@ pub fn main(pinit: std.process.Init) !void {
     if (nprog > 1) out.add("    var programs_failed: usize = 0;\n", .{});
     for (programs[0..nprog]) |p| {
         if (nprog == 1) {
-            out.add("    _ = jpp.call(m_{s}.STATIC, \"main\", .{{}});\n", .{try aliasOf(a, p)});
+            out.add("    jpp.release(jpp.call(m_{s}.STATIC, \"main\", .{{}}));\n", .{try aliasOf(a, p)});
             continue;
         }
         out.add("    {{\n", .{});
         out.add("        const before = jpp.test_failures;\n", .{});
-        out.add("        _ = jpp.call(m_{s}.STATIC, \"main\", .{{}});\n", .{try aliasOf(a, p)});
+        out.add("        jpp.release(jpp.call(m_{s}.STATIC, \"main\", .{{}}));\n", .{try aliasOf(a, p)});
         out.add("        const n = jpp.test_failures - before;\n", .{});
         out.add("        if (n == 0) {{\n", .{});
         out.add("            std.debug.print(\"[{s}/{s}] PASS\\n\", .{{}});\n", .{ label, p });

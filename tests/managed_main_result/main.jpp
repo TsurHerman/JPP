@@ -1,0 +1,14 @@
+# A pending harness failure is cleared only by finalizing main's result.
+make() = zig{ blk: {
+    const Finalize = struct {
+        fn run(_: i64) void {
+            std.debug.assert(jpp.test_failures > 0);
+            jpp.test_failures -= 1;
+        }
+    };
+    const result = jpp.createManaged(std.heap.page_allocator, @as(i64, 7), Finalize.run) catch unreachable;
+    jpp.testFail();
+    break :blk jpp.owned(result);
+} }
+
+main() = make()

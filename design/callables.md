@@ -68,7 +68,9 @@ Captures contain existing ANF values. Their producers are evaluated once and in
 source order. Construction does not execute the body. Capturing a value does not
 create a reference to an enclosing stack slot. Copying a closure copies its
 environment using ordinary value semantics; pointers and slices retain their
-native referent/aliasing behavior. This is shallow capture, not lifetime checking.
+native referent/aliasing behavior. Managed captures retain their backing under
+the [shared-ownership contract](managed_values.md); raw pointers remain borrowed.
+This is shallow capture, not exclusive-access or arbitrary pointer lifetime checking.
 
 The receiving function controls whether and how often the body runs. `do` adds
 no implicit cleanup, error propagation, early return, laziness, or asynchronous

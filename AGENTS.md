@@ -134,6 +134,22 @@ a feature; preserve the ratified semantics unless the task changes them.
   region results. Scope-specialization identity is conservative, not dynamic
   generativity. This result-boundary check assumes trusted native adapters and
   does not establish exclusive access, linear owners, transfer or last-use cleanup.
+- Managed values use single-thread shared reference counts. Materialized ANF
+  values own; parameters and temporary call packs borrow. Retain returned values,
+  stored pack/projection copies and closure captures; release locals in reverse
+  creation order on ordinary exit and release each driver main result. Aliases
+  of one ANF value do not create extra owners. Traverse stored aggregates and
+  active sum payloads, never raw pointer pointees or Borrowed values. Authenticate
+  Managed handles, keep their fields opaque, and reject managed static fields
+  and untagged managed unions. Managed containers cannot hide scoped escapes.
+  Native grounds borrow inputs; ordinary results are retained, while jpp.owned
+  transfers an existing owned result. Native call/apply results are owned and
+  callback adapters must transfer or release them. Finalizers are fixed at creation
+  and release raw resources before the core releases inline managed children.
+  Preserve shared mutation; cycles, concurrent counts, last-use optimization,
+  exclusive access and arbitrary native alias safety remain outside this contract.
+  See design/managed_values.md; tests/owned_matvec keeps array/view algorithms in
+  source and uses native leaves for allocation and checked memory access.
 - Local `name = expression` bindings are immutable aliases of ANF values.
   Preserve evaluation once and in source order, type identity, and the
   method-wide sequential binding environment. Rebinding and forward uses

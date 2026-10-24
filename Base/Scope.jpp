@@ -2,7 +2,7 @@
 # Acquisition, body, and release retain their own captured dispatch contexts.
 export withResource
 
-withResource(f, acquire, release) = zig{ jpp.withScopedResource(f, acquire, release) }
+withResource(f, acquire, release) = zig{ jpp.owned(jpp.withScopedResource(f, acquire, release)) }
 
 action(f) = f
 withResource(f, request, acquire, release) = withResource(

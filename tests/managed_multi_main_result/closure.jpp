@@ -1,0 +1,7 @@
+using fixture
+
+keep(f) = f
+main() = {
+    owner = make(3)
+    keep() do { owner }
+}
