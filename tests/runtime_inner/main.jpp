@@ -1,0 +1,59 @@
+using Base.Test
+using Base.Arithmetic
+using Base.Complex
+using Base.Reflection
+using algebra
+using input
+using storage
+
+close(a::Complex64, b::Complex64)::bool = zig{ @abs(a.re - b.re) <= 1e-12 and @abs(a.im - b.im) <= 1e-12 }
+isMismatch(ShapeMismatch) = true
+isMismatch(value::Complex64) = false
+success(value::Complex64) = value
+success(ShapeMismatch) = {
+    check("unexpected shape mismatch", false, true)
+    complex(0.0, 0.0)
+}
+joinedResult(T::type)::bool = zig{ T == error{ShapeMismatch}!jpp.requireType(STATIC, "Complex64") }
+runtimeTruth()::bool = zig{ true }
+Counts = zig{ struct { pub var terms: i64 = 0; } }
+recordTerm() = increment(Counts)
+increment(C::type)::nothing = zig{ C.terms += 1; }
+terms() = readTerms(Counts)
+readTerms(C::type)::int64 = zig{ C.terms }
+
+# A caller-provided implementation reaches through the stored callback.
+export term
+term(x::Complex64, y::Complex64) = {
+    recordTerm()
+    conjugate(x) * y
+}
+
+main() = {
+    withInput(2, 2) do a, b {
+        check("runtime vector lengths retain one slice type", length(a), 2)
+        check("Hermitian inner product uses source arithmetic", close(success(inner(a, b)), complex(0.0 - 1.0, 6.0)), true)
+        check("reversing operands conjugates the result", close(success(inner(b, a)), complex(0.0 - 1.0, 0.0 - 6.0)), true)
+        check("self inner product is the squared norm", close(success(inner(a, a)), complex(7.0, 0.0)), true)
+        check("success and error paths have one native result type", joinedResult(returnType(inner, (a, b))), true)
+        check("runtime Boolean reflection states its limit", analyze(innerWhen, (runtimeTruth(), a, b)).status, "incomplete")
+        check("typing and reflection never execute a term", terms(), 6)
+    }
+    withInput(2, 3) do a, b {
+        check("runtime shape mismatch is an ordinary error value", isMismatch(inner(a, b)), true)
+        check("a Boolean is not an unchecked proof of equal lengths", isMismatch(innerWhen(true, a, b)), true)
+        check("failed shape checks never enter the reduction", terms(), 6)
+    }
+    withInput(0, 0) do a, b {
+        check("empty contraction returns its additive identity", close(success(inner(a, b)), complex(0.0, 0.0)), true)
+        check("empty contraction never invokes its callback", terms(), 6)
+    }
+    withInput(1, 1) do a, b {
+        check("one-element contraction preserves complex phase", close(success(inner(a, b)), complex(5.0, 0.0 - 1.0)), true)
+    }
+    withRepeated(257) do values {
+        check("runtime dimensions need not be powers of two", close(success(inner(values, values)), complex(257.0, 0.0)), true)
+    }
+    check("each runtime input producer executes once", produced(), 5)
+    check("each accepted element invokes the source term once", terms(), 264)
+}

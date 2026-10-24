@@ -361,7 +361,12 @@ const Parser = struct {
             }
             if (p.peek().kind != .ident and p.peek().kind != .dcolon and p.peek().kind != .subtype) return error.Parse;
             const spelling = if (p.peek().kind == .ident) p.next().text else "_";
-            const value = if (p.peek().kind == .dot) try p.parseMembers(try p.node(.{ .ident = .{ .name = spelling } })) else null;
+            const value = if (std.mem.eql(u8, spelling, "true") or std.mem.eql(u8, spelling, "false"))
+                try p.node(.{ .lit_b = std.mem.eql(u8, spelling, "true") })
+            else if (p.peek().kind == .dot)
+                try p.parseMembers(try p.node(.{ .ident = .{ .name = spelling } }))
+            else
+                null;
             if (value != null and named) return bindingError(error.NamedValuePattern, spelling);
             const anonymous = value != null or std.mem.eql(u8, spelling, "_");
             if (named and anonymous) return bindingError(error.NamedInputNeedsName, spelling);
@@ -542,7 +547,12 @@ const Parser = struct {
             if (p.peek().kind != .ident and p.peek().kind != .dcolon and p.peek().kind != .subtype)
                 return bindingError(error.DoParametersNeedNames, p.peek().text);
             const spelling = if (p.peek().kind == .ident) p.next().text else "_";
-            const anonymous = std.mem.eql(u8, spelling, "_");
+            const value = if (std.mem.eql(u8, spelling, "true") or std.mem.eql(u8, spelling, "false"))
+                try p.node(.{ .lit_b = std.mem.eql(u8, spelling, "true") })
+            else
+                null;
+            if (value != null and named) return bindingError(error.NamedValuePattern, spelling);
+            const anonymous = value != null or std.mem.eql(u8, spelling, "_");
             if (named and anonymous) return bindingError(error.NamedInputNeedsName, spelling);
             const name = if (anonymous) try std.fmt.allocPrint(p.a, "__slot{d}", .{params.items.len}) else spelling;
             for (params.items) |previous| {
@@ -551,15 +561,17 @@ const Parser = struct {
             var ty: ?[]const u8 = null;
             var pred: ?[]const u8 = null;
             if (p.peek().kind == .dcolon) {
+                if (value != null) return bindingError(error.AnnotatedValuePattern, spelling);
                 _ = p.next();
                 ty = (try p.expect(.ident)).text;
             } else if (p.peek().kind == .subtype) {
+                if (value != null) return bindingError(error.AnnotatedValuePattern, spelling);
                 _ = p.next();
                 pred = (try p.expect(.ident)).text;
             }
             const rest = p.peek().kind == .ellipsis;
             if (rest) _ = p.next();
-            try params.append(p.a, .{ .name = name, .named = named, .rest = rest, .anonymous = anonymous, .ty = ty, .pred = pred });
+            try params.append(p.a, .{ .name = name, .named = named, .rest = rest, .anonymous = anonymous, .ty = ty, .pred = pred, .value = value });
             p.skipNlOnlyNewlinesBeforeBody();
             if (p.peek().kind == .comma) {
                 _ = p.next();
@@ -1060,7 +1072,14 @@ fn emitClosure(o: *Out, a: std.mem.Allocator, m: Mod, closure: ClosureIR) anyerr
     emitSource(o, d.source);
     o.add(", .signature = &.{{", .{});
     for (d.params) |param| {
-        o.add(".{{ .name = \"{s}\", .section = .{s}, .rest = {}, .elementwise = {}, .qual = jpp.declarationQual(STATIC, ", .{ param.name, if (param.named) "named" else "positional", param.rest, param.rest and param.pred != null });
+        o.add(".{{ .name = \"{s}\", .section = .{s}, .rest = {}, .elementwise = {}, .qual = ", .{ param.name, if (param.named) "named" else "positional", param.rest, param.rest and param.pred != null });
+        if (param.value) |value| {
+            o.add("jpp.valueQual(", .{});
+            try emitStaticExpr(o, value);
+            o.add(") }},", .{});
+            continue;
+        }
+        o.add("jpp.declarationQual(STATIC, ", .{});
         if (param.anonymous) o.add("null, ", .{}) else o.add("\"{s}\", ", .{param.name});
         if (param.pred != null) {
             o.add(".{{ .tvar = \"{s}\" }}", .{param.name});

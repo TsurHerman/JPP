@@ -179,7 +179,9 @@ before context collapse. Test deep caller overrides through an alias.
 
 Compare literal/computed static selectors, keyword permutations, and different
 runtime data at the bound method's instance identity. Mutable/erased callable
-interfaces and bool/integer-range bridges remain later extensions. The enum/tagged-union
+interfaces and integer-range bridges remain later extensions. Boolean patterns
+and demand-driven Boolean tables now RUN, motivated by runtime shape checks in
+[the numerical workload](workload_driven_algebra.md). The enum/tagged-union
 bridge below was brought forward to test declarative library composition.
 
 ### 4a. Injected tables through a real library

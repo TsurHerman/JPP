@@ -1,7 +1,12 @@
 # Arithmetic and explicit conversion
 
-Status: same-type int64/float64 arithmetic RUNS in Base.Arithmetic. Promotion,
-additional widths, and conversion policies remain future library work.
+Status: same-type int64/float64 arithmetic RUNS in Base.Arithmetic. Base.Complex
+now supplies a native Complex64 representation with float64 components and
+source addition, subtraction, multiplication, conjugation and squared norm.
+Base.LinearAlgebra composes those operations over the native FixedArray adapter.
+See [the workload-driven experiment](workload_driven_algebra.md); this bounded
+scalar family was brought forward to expose language gaps. Promotion, additional
+widths, and conversion policies remain future library work.
 
 Arithmetic is ordinary code imported through Base or its Arithmetic leaf. Exact
 int64 +, - and * wrap. Float64 operations use floating arithmetic. Division `/`

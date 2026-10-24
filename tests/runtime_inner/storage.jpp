@@ -1,0 +1,25 @@
+# Foreign borrowed-slice adapter. Owners remain in the native input fixture.
+# Only traversal and storage facts are native; the callback owns the algebra.
+export length, elementType, foldPairs, ShapeMismatch
+
+ShapeError = zig{ error{ShapeMismatch} }
+ShapeMismatch = ShapeError.ShapeMismatch
+
+length(values)::int64 = zig{ @intCast(values.len) }
+elementType(values)::type = zig{ std.meta.Elem(@TypeOf(values)) }
+
+# This defensive check remains necessary: a Boolean branch is not a dependent
+# proof about two lengths, and caller policies can override the comparison.
+foldPairs(f, initial, a, b) = zig{
+    blk: {
+        const R = @TypeOf(initial);
+        const Args = std.meta.Tuple(&.{ R, std.meta.Elem(@TypeOf(a)), std.meta.Elem(@TypeOf(b)) });
+        if (jpp.ApplyRet(@TypeOf(f), Args) != R)
+            @compileError("slice fold must preserve the accumulator type");
+        const Result = error{ShapeMismatch}!R;
+        if (a.len != b.len) break :blk @as(Result, error.ShapeMismatch);
+        var result = initial;
+        for (a, b) |x, y| result = jpp.apply(f, .{ result, x, y });
+        break :blk @as(Result, result);
+    }
+}

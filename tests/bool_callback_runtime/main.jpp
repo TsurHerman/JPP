@@ -1,0 +1,6 @@
+keep(f) = f
+incoming()::bool = zig{ true }
+main() = {
+    callback = keep() do true { 1 }
+    callback(incoming())
+}

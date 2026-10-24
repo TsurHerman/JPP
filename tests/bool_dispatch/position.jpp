@@ -1,0 +1,10 @@
+using Base.Test
+using second
+using first
+
+incoming(value::bool)::bool = zig{ value }
+
+main() = {
+    check("reversed context picks the second module's true method", tie(incoming(true)), 3)
+    check("reversed context picks the second module's false method", tie(incoming(false)), 4)
+}

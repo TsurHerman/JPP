@@ -1,0 +1,6 @@
+No = false
+keep(f) = f
+main() = {
+    callback = keep() do true { 1 }
+    callback(No)
+}

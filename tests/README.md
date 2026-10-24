@@ -143,6 +143,23 @@ runtime type-selection composition, and generic open-enum transport.
 predicate/order identity and explicit `::type` views across distinct captured
 contexts, module aliases, returned references, and pack storage.
 
+[Runtime inner products](runtime_inner/test.md) use tensor/quantum computation
+to expose a language gap: runtime dimensions need Boolean method selection.
+`bool_dispatch` covers exact literal/constant patterns, guards, caller position,
+generic forwarding, independent decisions, intermediate types, callbacks and
+reflection. `bool_missing`, `bool_ambiguity`, `bool_callback_mismatch`,
+`bool_callback_runtime`, `bool_order_pattern`, `bool_named_literal` and
+`bool_annotated_literal` pin compilation/frontend boundaries. Arguments remain
+eager; exact callback entries still require known facts.
+
+`fixed_array` checks native storage/traversal adapters, evaluation order and
+callback return inference. Its `fixed_array_*` rejections pin shape, homogeneous
+construction, empty inference, callback-array and accumulator-type constraints.
+`linear_algebra` checks independent real/complex results and tensor indexing;
+`linear_algebra_shape` and `linear_algebra_scalar` reject incompatible dimensions
+and implicit promotion. `quantum` checks basis ordering, phase, Bell correlations
+and CHSH. These references do not define general tensor storage or ownership.
+
 ## Promise catalog and coverage
 
 | # | Promise (README ref) | Covered today | Boundary tests to write |
@@ -176,6 +193,8 @@ contexts, module aliases, returned references, and pack storage.
 | 27 | Do blocks retain creation context and infer inputs at each direct invocation (§6) | `do_blocks`, `do_types`, `do_enum`; `do_arity`, `do_annotation`, `do_unused`, `do_undeclared`, `do_duplicate`, `do_no_fallback`, `do_member`, `do_scope_leak`, `do_guard_undeclared`, `do_guard_runtime`; frontend `do_forward`, `do_rebind`, `do_parameter_syntax`, `do_bindword_local`; `do_captured_type_escape` | captured-type annotations, dotted callback value patterns; general callable structs and ownership |
 | 28 | Reflection is structured evidence from the actual resolver (§5) | `reflection`, `reflection_pack`; native resolver/reflection tests; ordinary ambiguity tests retain strict errors | complete runtime word branch plans, general AST quotation, external inspection protocol |
 | 29 | Named functions/operators are callable in their passing-site context, with stable canonical identity (§6) | `callable_values`, `callable_identity`; native identity-view tests | general callable equality; module-scope callable construction |
+| 30 | Boolean patterns use the ordinary finite-dispatch resolver, preserve runtime forwarding and join branch results (§4) | `bool_dispatch`, `runtime_inner`; Boolean rejection cases; machinery tests | runtime integer intervals and correlated facts; full reflected branch plans |
+| 31 | Numerical algorithms compose through source callbacks with explicit storage adapters | `fixed_array`, `linear_algebra`, `quantum`, `runtime_inner`; shape/scalar rejection cases | runtime output ownership, source iteration/type construction and tensor fusion |
 
 `variant_static` preserves known results from static union arms through helpers,
 named calls and rest forwarding. A returned known tag needs only its selected

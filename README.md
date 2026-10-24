@@ -52,6 +52,8 @@ Status of the major features:
 | immutable module constants, native namespace access, and lexical enum case patterns | RUNS (static_bindings, dwarf_offsets; static_binding_* and enum_pattern_* rejection cases) |
 | value predicates and classifier comparisons in `where`, evaluated from known branch facts | RUNS (log_labels, enum_guard_order, value_guard_variant; guard rejection cases) |
 | native error sets and error unions use the same injected dispatch mechanism | RUNS (error_dispatch; error coverage, open-set and result rejection cases) |
+| exact Boolean patterns and demand-driven Boolean dispatch | RUNS (bool_dispatch, runtime_inner; bool_* rejection cases); runtime scalar guards remain OPEN |
+| fixed-array complex algebra and a two-qubit reference calculation | RUNS (fixed_array, linear_algebra, quantum); runtime tensor storage and ownership remain OPEN |
 | predicate quals in SLOT position: `x<:Integer` ≡ `x::T where Integer(T)`, same rung | RUNS (where_gate, order_refines) |
 | ambiguity-at-the-call error, export gating | RUNS (negative cases: compile must fail) |
 | declarations distinguish defined values, annotated inputs, fresh binders, and anonymous inputs | RUNS (declaration_names, unused_ground; negative: undeclared_order, unused_input, unused_untyped_ground, unused_anonymous) |
@@ -114,10 +116,12 @@ Status of the major features:
   Same-source `folder.jpp` plus `folder/` is an ambiguous path and is rejected.
   A root file defining `main` is a program; each program starts a fresh context.
 - **Base is an explicit namespace (RUNS).** Write `using Base` to import the
-  public interface selected by `Base/Base.jpp`. It uses `Base.*` and re-exports
+  public interface selected by `Base/Base.jpp`. It imports its foundation leaves explicitly and re-exports
   arithmetic, boolean words, equality, isOneOf, Any and its authored order,
   Function, Tuple utilities, and check. Narrow
   imports such as `using Base.Arithmetic` or `using Base.Test` are also available.
+  Reflection and numerical libraries remain explicit leaf imports; adding a
+  library does not silently add its operator implementations to this facade.
   No import is inserted automatically. A file must declare its own dependencies;
   a program's imports do not repair a library's undeclared calls.
   A source `Base/Any.jpp` replaces that bundled leaf. A source-root `Base.jpp`
@@ -602,13 +606,28 @@ Variadic and tuples (RUNS):
   establishes a fact that ordinary dispatch can use inside the branch. Knowing
   that fact at comptime removes the runtime test; the value itself may still be
   runtime data. An enum arm establishes an exact tag. An interval arm could
-  establish membership while leaving the exact integer unknown. Only the enum/
-  tagged-union form RUNS today. Known results from a static union arm also survive
+  establish membership while leaving the exact integer unknown. Enum, Boolean,
+  tagged-union and native error branches RUN today. Known results from a static union arm also survive
   ordinary helper calls and forwarding without suppressing runtime effects
   (RUNS: `variant_static`, corrected 2026-09-17). General fact representation,
   interval patterns and runtime numeric guards remain OPEN; the small range probe expands
   individual values and does not implement symbolic interval refinement. See the
   [scalar dispatch research](design/dispatch_tables.md#the-underlying-structure).
+- **Boolean decisions (RUNS, 2026-10-24).** Positional `true` and `false`
+  patterns, and declared Boolean constants, denote exact values above `::bool`.
+  Runtime Booleans use the same demand-driven tables as enums: split when a
+  pattern, value qualifier or type-valued continuation requires the case;
+  generic forwarding retains runtime data. Both runtime cases must resolve,
+  with ordinary caller context and return joins. The selected body alone runs;
+  arguments still evaluate eagerly once in source order. This does not change
+  `&&`/`||` into short-circuit operators. Only the Boolean becomes a branch fact:
+  it does not prove relationships between other arguments. Incidental literals
+  retain the ordinary data policy; module constants and explicit static fields
+  can supply known cases. Anonymous callback patterns accept the same Booleans,
+  but their entry remains a direct fixed-body binding and requires a known case
+  for an exact pattern. [Runtime inner products](tests/runtime_inner/test.md)
+  motivated this extension: a runtime length comparison chooses a reduction or
+  `ShapeMismatch`, with native slices keeping the dimensions out of the type.
 - **Enums and tagged payloads.** A plain enum retains its enum type; the selected
   value becomes a static pack field. `Qual.enum_value = EnumValue(E.tag)` is
   VALIDATED in native method data, above exact input type in the same rank-4
@@ -711,8 +730,8 @@ Variadic and tuples (RUNS):
   successful result joins remain unbuilt; a runtime-selected type cannot escape.
   A type selected and consumed within a specialized body remains comptime-known.
   Non-exhaustive enums can pass through generic code; they are rejected when
-  runtime splitting is requested. Bool/integer-range splitting is not
-  activated by this change; range arms remain a separate probe. `resolve` itself
+  runtime splitting is requested. Boolean splitting now uses the same mechanism;
+  integer-range arms remain a separate probe. `resolve` itself
   resolves a refined leaf pack; `call`, return inference and delegation inject
   tables. General surface braces and patterns beyond defined type/enum/error values
   remain future work.
@@ -762,7 +781,7 @@ identity and default rules have explicit selection kinds and no method index.
 
 Selection does not claim that the body type-checks. `returnType` asks the normal
 inference path separately; neither query runs the callback's runtime effects.
-The initial word analysis reports `incomplete` for unresolved runtime enum/sum
+The initial word analysis reports `incomplete` for unresolved runtime enum/Boolean/sum
 inputs: full branch-plan reflection is unbuilt, and an unsplit fallback must not
 be reported as the final winner. An anonymous closure still has one fixed body.
 Source locations and metadata are available; general AST quotation, universal
@@ -1391,6 +1410,13 @@ print/algebra demo):
 - [File-header errors](tests/error_dispatch/test.md) dispatches on a byte or a
   native read failure, preserves shared error identity, adds a validation error,
   rejoins the native error union and changes one message in a caller context.
+- [Runtime inner products](tests/runtime_inner/test.md) use borrowed slices
+  with runtime dimensions. Ordinary Boolean methods select a source reduction
+  or ShapeMismatch, join the result and preserve callback dispatch. Native
+  owners and checked traversal remain explicit adapters. Fixed-array algebra
+  and a two-qubit reference supply independent mathematical checks; the
+  [development plan](design/workload_driven_algebra.md) records the language
+  gaps those experiments expose.
 - Validated behaviors, from TEXT: exact/bare dispatch, generic methods
   flowing through ground arithmetic per element type, blocks/sequencing,
   literals as typed data, return inference through jpp bodies AND across
@@ -1411,8 +1437,8 @@ print/algebra demo):
   currently require statically shaped packs, not runtime-length collections;
   reduced internal AST (alignment with src/ast.zig's three layers = debt),
   source locations emitted for methods and closures, but no persistent hashes.
-  General value literals/patterns in
-  signatures, type constructors with selectors, and arbitrary static
+  General scalar literal patterns beyond Booleans,
+  type constructors with selectors, and arbitrary static
   evaluation depending on runtime data remain unimplemented. The live
   compiler, native instance slots, artifact identity, and hot swapping
   described above remain design work; changing these dispatch rules does
@@ -1429,22 +1455,27 @@ print/algebra demo):
   Research favors typed declarations without mandatory catch-all bodies;
   syntax, contract identity/fusion, and generic call obligations remain
   unbuilt. Export-only declarations and lexical checking already RUN. [Remaining contract questions](design/word_contracts.md).
-- **Next phase (declared):** the boundary-testing phase — write the
-  promise catalog (`tests/README.md`) into executable claims. The
+- **Current phase:** workload-driven language development. Tensor mathematics
+  and quantum computation are requirements sources. A fixed-array algebra
+  experiment exposed the need to test runtime dimensions; the resulting inner
+  product case drove Boolean dispatch into the active language. The
+  [experiment, criticism, and next gaps](design/workload_driven_algebra.md)
+  distinguish runnable libraries from unresolved storage and ownership choices.
+  Continue writing the promise catalog (`tests/README.md`) into executable claims. The
   negative-compile harness RUNS (`expect.err` in a case folder:
   compile must fail and the error must contain the file's text —
   `ambiguity`, `export_gate`). Remaining rows need surface features
-  next (`M.f`, braces, varargs). Predicate gates already have
-  surface coverage. Once the phase completes,
-  decide: THREADING model, and the STANDARD LIBRARY
+  such as `M.f` and braces; varargs and predicate gates already have
+  surface coverage. Workloads should inform the THREADING model and STANDARD LIBRARY
   strategy — stay on zig std inside `zig{}` (grounds call it directly),
   wrap it in Base words per domain, or rewrite selected
   parts as jpp modules (candidates: the numeric tower is already ours;
   collections and IO are the real question, and the answer interacts
   with the memory model below).
 - Memory model (RC+elision vs ownership inference; allocation as a
-  context-dispatched open function is the candidate frame). Waits on
-  tensor-shaped examples. Reference points: Thorin/MimIR thread an
+  context-dispatched open function is the candidate frame). The next numerical
+  experiment needs runtime-sized output buffers, views and escape cases.
+  Reference points: Thorin/MimIR thread an
   explicit machine-state value through effectful ops (`%mem.M`, the
   functional store) — also the frame in which `var` (mutation) must be
   answered.
@@ -1455,7 +1486,9 @@ print/algebra demo):
   lifetime checking: escaping views remain possible. Callable source bodies now
   RUN; a source scope primitive and an ownership contract remain OPEN. Native grounds retain their existing
   context-free boundary.
-- Tensors design (`tensors.jpp` is a decision stub). Direction (from
+- Tensors design remains OPEN. The former `tensors.jpp` sketch is in history;
+  [fixed algebra and runtime inner products](design/workload_driven_algebra.md)
+  are current workload evidence, not a general tensor implementation. Direction (from
   MimIR's %tensor + julia's broadcast): shapes/ranks as comptime values
   in the tensor type; ops build lazy comptime-shaped expression objects;
   fusion at materialization in library code; one map_reduce/einsum

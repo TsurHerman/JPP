@@ -25,6 +25,9 @@ Read in this order:
    contexts, generic invocation, bound words, and inspectable resolution evidence.
 10. [Proof-directed resource scopes](lean_borrows.md): isolated Lean proofs and
     native cleanup insertion, including caller-selected pooling; integration remains open.
+11. [Workload-driven algebra](workload_driven_algebra.md): tensor/quantum requirements,
+    the limits of a fixed-array reference, and runtime shapes motivating Boolean
+    dispatch. Buffer ownership and source iteration remain open.
 
 **Status vocabulary:** RUNS means implemented and checked through the active
 pipeline; VALIDATED means machinery/probe evidence; RATIFIED means decided but

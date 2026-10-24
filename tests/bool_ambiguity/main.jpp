@@ -1,0 +1,5 @@
+using Base
+choose(true, x) = x
+choose(flag::bool, x::int64) = x
+incoming()::bool = zig{ true }
+main() = choose(incoming(), 1)

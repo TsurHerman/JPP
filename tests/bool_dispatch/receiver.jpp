@@ -1,0 +1,6 @@
+using provider
+export decision, receiverDecision, invoke
+decision(true) = 100
+decision(false) = 200
+receiverDecision(flag::bool) = decision(flag)
+invoke(f, flag::bool) = f(flag)

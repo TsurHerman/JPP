@@ -1,0 +1,40 @@
+using Base.Complex
+export withInput, withRepeated, produced
+
+Counter = zig{ struct { pub var produced: i64 = 0; } }
+
+produced() = readCount(Counter)
+readCount(C::type)::int64 = zig{ C.produced }
+
+# A native owner supplies borrowed slices to the source consumer while alive.
+# This is test input infrastructure, not a ratified jpp ownership API.
+withInput(f, leftCount::int64, rightCount::int64) = provide(f, leftCount, rightCount, Complex64, Counter)
+provide(f, leftCount::int64, rightCount::int64, T::type, C::type)::nothing = zig{
+    blk: {
+        const allocator = std.heap.page_allocator;
+        const left = allocator.alloc(T, @intCast(leftCount)) catch @panic("test input allocation failed");
+        defer allocator.free(left);
+        const right = allocator.alloc(T, @intCast(rightCount)) catch @panic("test input allocation failed");
+        defer allocator.free(right);
+        const xs = [_]T{ .{ .re = 1, .im = 1 }, .{ .re = 2, .im = -1 } };
+        const ys = [_]T{ .{ .re = 3, .im = 2 }, .{ .re = -1, .im = 4 } };
+        for (left, 0..) |*value, i| value.* = xs[i % xs.len];
+        for (right, 0..) |*value, i| value.* = ys[i % ys.len];
+        C.produced += 1;
+        jpp.apply(f, .{ @as([]const T, left), @as([]const T, right) });
+        break :blk {};
+    }
+}
+
+withRepeated(f, count::int64) = repeated(f, count, Complex64, Counter)
+repeated(f, count::int64, T::type, C::type)::nothing = zig{
+    blk: {
+        const allocator = std.heap.page_allocator;
+        const values = allocator.alloc(T, @intCast(count)) catch @panic("test input allocation failed");
+        defer allocator.free(values);
+        @memset(values, .{ .re = 1.0, .im = 0.0 });
+        C.produced += 1;
+        jpp.apply(f, .{ @as([]const T, values) });
+        break :blk {};
+    }
+}

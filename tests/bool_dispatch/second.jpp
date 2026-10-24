@@ -1,0 +1,3 @@
+export tie
+tie(true) = 3
+tie(false) = 4

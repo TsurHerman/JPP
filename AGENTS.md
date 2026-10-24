@@ -76,6 +76,13 @@ a feature; preserve the ratified semantics unless the task changes them.
   arm coverage, runtime exhaustiveness, and return joins into the owning union.
   Variant groups are ordinary predicates. Do not introduce JSON-specific compiler
   rules, implicit catch-alls, or automatically split fields hidden inside records.
+- Boolean inputs use that same demand-driven finite dispatch. Literal true/false
+  patterns and declared Boolean constants are exact cases; generic forwarding
+  stays runtime. Only the Boolean becomes a branch fact, not a relationship among
+  other arguments. Arguments stay eager and execute once; only the selected body
+  runs. Exact anonymous callback patterns still bind directly and require known
+  values. Preserve literal staging, return joins and incomplete runtime reflection.
+  Runtime integer guards and short-circuit operators remain unbuilt.
 - Value qualifiers in `where` are ordinary boolean expressions over one fixed
   input per condition. Evaluate them at comptime from known values or type/tag
   facts; never fabricate runtime payloads. Require bool, keep
@@ -111,6 +118,12 @@ a feature; preserve the ratified semantics unless the task changes them.
 - The JSON case adapts Zig std types as a foreign test fixture. It does not choose
   jpp's array representation, collection/iteration model, allocation or ownership.
   Keep those language decisions open; the objective is dispatch replacing switches.
+- Numerical workloads should expose language gaps rather than be narrowed to
+  evade them. Base.FixedArray is a native storage adapter; Complex and
+  LinearAlgebra compose source mathematics through explicit callbacks. The
+  quantum case is a small reference; runtime_inner uses borrowed native slices
+  to exercise runtime shape decisions. Neither settles general tensor storage,
+  ownership, iteration, promotion or fusion. See design/workload_driven_algebra.md.
 - Local `name = expression` bindings are immutable aliases of ANF values.
   Preserve evaluation once and in source order, type identity, and the
   method-wide sequential binding environment. Rebinding and forward uses

@@ -1,0 +1,3 @@
+incoming()::bool = zig{ true }
+onlyTrue(true) = 1
+main() = onlyTrue(incoming())

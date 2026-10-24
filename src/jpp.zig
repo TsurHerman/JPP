@@ -32,6 +32,7 @@ pub fn testFail() void {
 pub const Qual = union(enum) {
     type_value: type, //    int64: this particular type VALUE, not an integer
     enum_value: type, // EnumValue(E.tag): a particular declared enum value
+    bool_value: bool, // an exact boolean case, known within its selected branch
     error_value: type, // ErrorValue(error.Name): a native error shared across sets
     exact: type, //          x::int64
     pred: fn (type) bool, // x<:Integer (predicate on the slot's type)
@@ -189,8 +190,8 @@ pub fn MultiMethod(comptime word: []const u8, comptime list: []const Method) typ
                 @compileError("jpp: rest input must be last in its section.");
             for (m.signature[0..i]) |previous| if (std.mem.eql(u8, slot.name, previous.name) and
                 !(slot.section == .positional and previous.section == .positional and
-                    (slot.qual == .type_value or slot.qual == .enum_value or slot.qual == .error_value) and
-                    (previous.qual == .type_value or previous.qual == .enum_value or previous.qual == .error_value)))
+                    (slot.qual == .type_value or slot.qual == .enum_value or slot.qual == .bool_value or slot.qual == .error_value) and
+                    (previous.qual == .type_value or previous.qual == .enum_value or previous.qual == .bool_value or previous.qual == .error_value)))
                 @compileError("jpp: duplicate input '" ++ slot.name ++ "'; use distinct inputs and an explicit type constraint.");
         }
         for (m.variables) |v| if (!hasTypeBinding(m, v))
@@ -210,7 +211,7 @@ pub fn MultiMethod(comptime word: []const u8, comptime list: []const Method) typ
             if (m.signature.len != 2) @compileError("jpp: '<:' requires two type-value inputs.");
             for (m.signature) |slot| {
                 if (slot.rest) @compileError("jpp: '<:' requires two fixed type-value inputs.");
-                if (slot.qual == .enum_value or slot.qual == .error_value or slot.qual == .pred or (slot.qual == .exact and slot.qual.exact != type))
+                if (slot.qual == .enum_value or slot.qual == .bool_value or slot.qual == .error_value or slot.qual == .pred or (slot.qual == .exact and slot.qual.exact != type))
                     @compileError("jpp: '<:' input domains must be type values.");
             }
         }
@@ -350,6 +351,7 @@ fn qualOk(comptime q: Qual, comptime f: std.builtin.Type.StructField) bool {
     return switch (q) {
         .type_value => |V| if (isBoundWord(T)) T.Identity == V else T == type and f.is_comptime and f.defaultValue().? == V,
         .enum_value => |V| T == @TypeOf(V.Value) and f.is_comptime and f.defaultValue().? == V.Value,
+        .bool_value => |V| T == bool and f.is_comptime and f.defaultValue().? == V,
         .error_value => |V| @typeInfo(T) == .error_set and f.is_comptime and f.defaultValue().? == V.Value,
         .exact => |E| if (E == type and isBoundWord(T)) true else if (@typeInfo(E) == .error_set and @typeInfo(T) == .error_set and f.is_comptime)
             errorSetHas(E, @errorName(f.defaultValue().?))
@@ -666,9 +668,10 @@ pub fn requireType(comptime scope: anytype, comptime name: []const u8) type {
 
 pub fn valueQual(comptime value: anytype) Qual {
     if (@TypeOf(value) == type) return .{ .type_value = value };
+    if (@TypeOf(value) == bool) return .{ .bool_value = value };
     if (@typeInfo(@TypeOf(value)) == .@"enum") return .{ .enum_value = EnumValue(value) };
     if (@typeInfo(@TypeOf(value)) == .error_set) return .{ .error_value = ErrorValue(value) };
-    @compileError("jpp: static patterns currently require type, enum or error values.");
+    @compileError("jpp: static patterns currently require type, enum, bool or error values.");
 }
 
 /// Declaration lookup is lexical; dispatch remains caller-contextual. A fresh
@@ -795,17 +798,17 @@ fn valueGuardOk(comptime ctx: anytype, comptime guard: ValueGuard, comptime fiel
 }
 
 fn valueGuardsOk(comptime ctx: anytype, comptime m: Method, comptime B: type) bool {
-    // A known false conjunct rejects the candidate before an unresolved enum
+    // A known false conjunct rejects the candidate before an unresolved finite
     // guard needs its case. This agrees with bridgeField's branch pruning.
     for (m.value_guards) |guard| {
         const slot = guardSlot(m, guard.input).?;
         const field = @typeInfo(B).@"struct".fields[slot];
-        if (@typeInfo(field.type) == .@"enum" and !field.is_comptime) continue;
+        if (isFiniteSelector(field.type) and !field.is_comptime) continue;
         if (!valueGuardOk(ctx, guard, field)) return false;
     }
     for (m.value_guards) |guard| {
         const field = @typeInfo(B).@"struct".fields[guardSlot(m, guard.input).?];
-        if (@typeInfo(field.type) != .@"enum" or field.is_comptime) continue;
+        if (!isFiniteSelector(field.type) or field.is_comptime) continue;
         if (!valueGuardOk(ctx, guard, field)) return false;
     }
     return true;
@@ -1010,7 +1013,7 @@ const ground_policy = struct {
 
 fn slotRank(comptime q: Qual) u32 {
     return switch (q) {
-        .type_value, .enum_value, .error_value => 4,
+        .type_value, .enum_value, .bool_value, .error_value => 4,
         .exact => 3,
         .pred => 2,
         .bare, .tvar => 1,
@@ -1568,7 +1571,7 @@ pub fn reflectCallable(comptime F: type) CallableReflection(F) {
 
 fn unresolvedReflectionInput(comptime Raw: type) bool {
     for (@typeInfo(Raw).@"struct".fields) |field| switch (@typeInfo(field.type)) {
-        .@"enum" => if (!field.is_comptime) return true,
+        .@"enum", .bool => if (!field.is_comptime) return true,
         .@"union" => |u| if (u.tag_type != null) return true,
         .error_union => return true,
         .error_set => if (!field.is_comptime) return true,
@@ -1602,7 +1605,7 @@ pub fn CallableAnalysis(comptime F: type, comptime Raw: type) type {
     const Candidates = ReflectedCandidates(resolution);
     const order_default = order_word and !invalid_order and !incomplete and resolution.status == .missing;
     const explanation: []const u8 = if (incomplete)
-        "runtime enum/sum inputs require a branch-demand plan; selection was not attempted"
+        "runtime enum/bool/sum inputs require a branch-demand plan; selection was not attempted"
     else if (invalid_order)
         "the order operation requires two known type values"
     else if (order_identity)
@@ -1752,6 +1755,7 @@ fn candidatesText(comptime ctx: anytype, comptime word: []const u8) []const u8 {
                     switch (s.qual) {
                         .type_value => |V| msg = msg ++ "=" ++ @typeName(V),
                         .enum_value => |V| msg = msg ++ "=" ++ @typeName(@TypeOf(V.Value)) ++ "." ++ @tagName(V.Value),
+                        .bool_value => |V| msg = msg ++ if (V) "=true" else "=false",
                         .error_value => |V| msg = msg ++ "=error." ++ @errorName(V.Value),
                         .exact => |E| msg = msg ++ "::" ++ @typeName(E),
                         .pred => msg = msg ++ "<:pred",
@@ -1800,9 +1804,13 @@ pub fn isVariant(comptime T: type, comptime U: type, comptime tag: std.meta.Tag(
     return isVariantOf(T, U) and T.Tag == tag;
 }
 
-// Match a possible enum branch without enumerating its values. Known cases
-// still constrain the candidate; only unresolved enum patterns are widened.
-fn possibleEnumBinding(comptime m: Method, comptime Raw: type) ?type {
+fn isFiniteSelector(comptime T: type) bool {
+    return T == bool or @typeInfo(T) == .@"enum";
+}
+
+// Match a possible finite selector branch without enumerating its values.
+// Known cases constrain the candidate; only unresolved patterns are widened.
+fn possibleSelectorBinding(comptime m: Method, comptime Raw: type) ?type {
     var sig: [m.signature.len]Slot = undefined;
     @memcpy(&sig, m.signature);
     for (@typeInfo(Raw).@"struct".fields) |f| {
@@ -1810,25 +1818,43 @@ fn possibleEnumBinding(comptime m: Method, comptime Raw: type) ?type {
         const q = m.signature[i].qual;
         if (q == .enum_value and !f.is_comptime and @typeInfo(f.type) == .@"enum") {
             sig[i].qual = .{ .exact = @TypeOf(q.enum_value.Value) };
+        } else if (q == .bool_value and !f.is_comptime and f.type == bool) {
+            sig[i].qual = .{ .exact = bool };
         } else if (!qualOk(q, f)) return null;
     }
     return construct(&sig, Raw);
 }
 
-/// Split enum coordinates needed for applicability or a type-valued result.
-/// Generic methods retain runtime enums; calls in their bodies decide locally
+/// Split bool/enum coordinates needed for applicability or a type-valued result.
+/// Generic methods retain runtime selectors; calls in their bodies decide locally
 /// whether a case is needed. Sum inputs still require their payload refinement.
 fn bridgeField(comptime ctx: anytype, comptime word: []const u8, comptime Raw: type) ?usize {
     return bridgeFieldIn(ctx, ctx, word, Raw);
 }
 
 fn bridgeFieldIn(comptime ctx: anytype, comptime execution_ctx: anytype, comptime word: []const u8, comptime Raw: type) ?usize {
-    var has_enum = false;
+    return BridgeDemand(ctx, execution_ctx, word, Raw).field;
+}
+
+fn BridgeDemand(comptime ctx: anytype, comptime execution_ctx: anytype, comptime word: []const u8, comptime Raw: type) type {
+    // Return inference, static-result tracking and execution ask the same
+    // question. Cache its value at a declaration, as for LocalInfos, instead
+    // of repeatedly walking an entire body for ordinary runtime selectors.
+    return struct {
+        const field = computeBridgeDemand(ctx, execution_ctx, word, Raw);
+    };
+}
+
+fn computeBridgeDemand(comptime ctx: anytype, comptime execution_ctx: anytype, comptime word: []const u8, comptime Raw: type) ?usize {
+    var has_selector = false;
     for (@typeInfo(Raw).@"struct".fields, 0..) |f, i| {
         switch (@typeInfo(f.type)) {
             .@"enum" => |e| if (!f.is_comptime) {
                 if (e.fields.len == 0 and e.is_exhaustive) return i;
-                has_enum = true;
+                has_selector = true;
+            },
+            .bool => if (!f.is_comptime) {
+                has_selector = true;
             },
             .@"union" => |u| if (u.tag_type != null) return i,
             .error_union => return i,
@@ -1836,27 +1862,27 @@ fn bridgeFieldIn(comptime ctx: anytype, comptime execution_ctx: anytype, comptim
             else => {},
         }
     }
-    if (!has_enum) return null;
+    if (!has_selector) return null;
     var needed: ?usize = null;
     for (ctx) |mod| {
         if (!@hasDecl(mod, word)) continue;
         const MM = @field(mod, word);
         if (@TypeOf(MM) != type or !@hasDecl(MM, "is_mm")) continue;
         candidates: for (MM.methods) |m| {
-            const B = possibleEnumBinding(m, Raw) orelse continue;
+            const B = possibleSelectorBinding(m, Raw) orelse continue;
             const candidate_ctx = extendAll(ctx, StaticOf(m.declaration_home orelse mod));
             if (!eqsOk(candidate_ctx, m, B) or !gatesOk(candidate_ctx, m, B)) continue;
             // Facts established by an earlier split can rule this method out,
-            // removing its demand for any remaining enum cases.
+            // removing its demand for any remaining finite selector cases.
             for (m.value_guards) |guard| {
                 const field = @typeInfo(B).@"struct".fields[guardSlot(m, guard.input).?];
-                if (@typeInfo(field.type) == .@"enum" and !field.is_comptime) continue;
+                if (isFiniteSelector(field.type) and !field.is_comptime) continue;
                 if (!valueGuardOk(candidate_ctx, guard, field)) continue :candidates;
             }
             for (@typeInfo(Raw).@"struct".fields, 0..) |f, i| {
-                if (f.is_comptime or @typeInfo(f.type) != .@"enum") continue;
+                if (f.is_comptime or !isFiniteSelector(f.type)) continue;
                 const slot = slotFor(m.signature, f.name).?;
-                if (m.signature[slot].qual != .enum_value and valueGuardsAt(m, slot).len == 0) continue;
+                if (m.signature[slot].qual != .enum_value and m.signature[slot].qual != .bool_value and valueGuardsAt(m, slot).len == 0) continue;
                 if (needed == null or i < needed.?) needed = i;
             }
         }
@@ -1864,26 +1890,26 @@ fn bridgeFieldIn(comptime ctx: anytype, comptime execution_ctx: anytype, comptim
     if (needed) |i| return i;
 
     // Type-valued intermediate results cannot escape a runtime branch. Lift
-    // only their enum dependencies to this call, keeping the continuation in
+    // only their finite selector dependencies to this call, keeping the continuation in
     // the specialized body (e.g. read(reader, offsetType(format), endian)).
     const r = resolve(ctx, word, Raw) orelse return null;
     const xctx = extendAll(execution_ctx, StaticOf(r.m.declaration_home orelse r.home));
     if (r.m.body == .ground) {
         if (methodRet(xctx, r.m, r.B) == type) {
             for (@typeInfo(Raw).@"struct".fields, 0..) |f, i|
-                if (@typeInfo(f.type) == .@"enum" and !f.is_comptime) return i;
+                if (isFiniteSelector(f.type) and !f.is_comptime) return i;
         }
         return null;
     }
-    return bodyEnumDemand(xctx, r.m, r.B, Raw);
+    return bodySelectorDemand(xctx, r.m, r.B, Raw);
 }
 
-fn enumOrigins(comptime ref: ValRef, comptime m: Method, comptime Raw: type, comptime locals: anytype) [@typeInfo(Raw).@"struct".fields.len]bool {
+fn selectorOrigins(comptime ref: ValRef, comptime m: Method, comptime Raw: type, comptime locals: anytype) [@typeInfo(Raw).@"struct".fields.len]bool {
     const fields = @typeInfo(Raw).@"struct".fields;
     var result: [fields.len]bool = @splat(false);
     switch (ref) {
         .param => |p| for (fields, 0..) |f, j| {
-            if (@typeInfo(f.type) == .@"enum" and !f.is_comptime and slotFor(m.signature, f.name).? == p)
+            if (isFiniteSelector(f.type) and !f.is_comptime and slotFor(m.signature, f.name).? == p)
                 result[j] = true;
         },
         .local => |l| result = locals[l],
@@ -1892,7 +1918,7 @@ fn enumOrigins(comptime ref: ValRef, comptime m: Method, comptime Raw: type, com
     return result;
 }
 
-fn bodyEnumDemand(comptime ctx: anytype, comptime m: Method, comptime B: type, comptime Raw: type) ?usize {
+fn bodySelectorDemand(comptime ctx: anytype, comptime m: Method, comptime B: type, comptime Raw: type) ?usize {
     const flat = m.body.ops;
     const fields = @typeInfo(Raw).@"struct".fields;
     var infos: [flat.ops.len]ValueInfo = undefined;
@@ -1900,11 +1926,11 @@ fn bodyEnumDemand(comptime ctx: anytype, comptime m: Method, comptime B: type, c
     for (flat.ops, 0..) |op, i| {
         origins[i] = @splat(false);
         for (op.args) |ref| {
-            for (enumOrigins(ref, m, Raw, origins[0..i]), 0..) |from, j| {
+            for (selectorOrigins(ref, m, Raw, origins[0..i]), 0..) |from, j| {
                 origins[i][j] = origins[i][j] or from;
             }
         }
-        if (op.target) |target| for (enumOrigins(target, m, Raw, origins[0..i]), 0..) |from, j| {
+        if (op.target) |target| for (selectorOrigins(target, m, Raw, origins[0..i]), 0..) |from, j| {
             origins[i][j] = origins[i][j] or from;
         };
         if (op.kind == .call) {
@@ -1914,7 +1940,7 @@ fn bodyEnumDemand(comptime ctx: anytype, comptime m: Method, comptime B: type, c
                 if (bridgeField(c, op.callee, Args)) |split| {
                     if (!@typeInfo(Args).@"struct".fields[split].is_comptime) {
                         const entries = expandedEntries(op, B, infos[0..i]);
-                        const demanded = enumOrigins(op.args[entries[split].source], m, Raw, origins[0..i]);
+                        const demanded = selectorOrigins(op.args[entries[split].source], m, Raw, origins[0..i]);
                         for (demanded, 0..) |from, j| if (from) return j;
                     }
                 }
@@ -1927,7 +1953,7 @@ fn bodyEnumDemand(comptime ctx: anytype, comptime m: Method, comptime B: type, c
                 if (isBoundWord(F)) {
                     if (bridgeField(F.captured_context, F.word_name, Args)) |split| {
                         const entries = expandedEntries(op, B, infos[0..i]);
-                        const demanded = enumOrigins(op.args[entries[split].source], m, Raw, origins[0..i]);
+                        const demanded = selectorOrigins(op.args[entries[split].source], m, Raw, origins[0..i]);
                         for (demanded, 0..) |from, j| if (from) return j;
                     }
                 } else {
@@ -1936,13 +1962,13 @@ fn bodyEnumDemand(comptime ctx: anytype, comptime m: Method, comptime B: type, c
                     if (directDemand(F.captured_context, F.closure_definition.body, BodyPack)) |split| {
                         const definition = F.closure_definition;
                         if (split >= definition.signature.len) {
-                            const demanded = enumOrigins(op.target.?, m, Raw, origins[0..i]);
+                            const demanded = selectorOrigins(op.target.?, m, Raw, origins[0..i]);
                             for (demanded, 0..) |from, j| if (from) return j;
                         } else {
                             const entries = expandedEntries(op, B, infos[0..i]);
                             for (@typeInfo(Args).@"struct".fields, 0..) |field, ai| {
                                 if (slotFor(definition.signature, field.name).? != split) continue;
-                                const demanded = enumOrigins(op.args[entries[ai].source], m, Raw, origins[0..i]);
+                                const demanded = selectorOrigins(op.args[entries[ai].source], m, Raw, origins[0..i]);
                                 for (demanded, 0..) |from, j| if (from) return j;
                             }
                         }
@@ -1964,10 +1990,21 @@ fn bodyEnumDemand(comptime ctx: anytype, comptime m: Method, comptime B: type, c
 }
 
 fn bridgeTagType(comptime T: type) type {
+    if (T == bool) return bool;
     const E = if (@typeInfo(T) == .@"union") std.meta.Tag(T) else T;
     if (!@typeInfo(E).@"enum".is_exhaustive)
         @compileError("jpp: injected switch requires an exhaustive enum.");
     return E;
+}
+
+fn bridgeCases(comptime T: type) []const bridgeTagType(T) {
+    const E = bridgeTagType(T);
+    if (E == bool) return &.{ false, true };
+    const fields = @typeInfo(E).@"enum".fields;
+    var cases: [fields.len]E = undefined;
+    for (fields, 0..) |field, i| cases[i] = @enumFromInt(field.value);
+    const frozen = cases;
+    return &frozen;
 }
 
 const ErrorSuccess = enum { value };
@@ -1981,7 +2018,7 @@ fn branchRaw(comptime Raw: type, comptime i: usize, comptime tag: anytype) type 
         infos[j] = fieldInfo(f);
         if (i != j) continue;
         switch (@typeInfo(f.type)) {
-            .@"enum" => infos[j] = staticInfo(tag),
+            .@"enum", .bool => infos[j] = staticInfo(tag),
             .error_set => infos[j] = staticInfo(ErrorValue(tag).Value),
             .error_union => |eu| {
                 if (@TypeOf(tag) == ErrorSuccess) {
@@ -2008,6 +2045,7 @@ fn knownBranchRaw(comptime Raw: type, comptime i: usize) type {
     const f = @typeInfo(Raw).@"struct".fields[i];
     const value = f.defaultValue().?;
     return switch (@typeInfo(f.type)) {
+        .@"enum", .bool => branchRaw(Raw, i, value),
         .error_union => if (value) |_| branchRaw(Raw, i, ErrorSuccess.value) else |err| branchRaw(Raw, i, err),
         .error_set => branchRaw(Raw, i, value),
         .@"union" => branchRaw(Raw, i, std.meta.activeTag(value)),
@@ -2131,9 +2169,7 @@ fn bridgeRet(comptime rctx: anytype, comptime xctx: anytype, comptime word: []co
                 result = addBridgeResult(result, R, word);
             }
         } else {
-            const E = bridgeTagType(f.type);
-            for (@typeInfo(E).@"enum".fields) |field| {
-                const tag: E = @enumFromInt(field.value);
+            for (bridgeCases(f.type)) |tag| {
                 const R = selectedRet(rctx, xctx, word, branchRaw(Raw, i, tag), delegated);
                 result = addBridgeResult(result, R, word);
             }
@@ -2168,8 +2204,8 @@ fn bridgeCall(comptime rctx: anytype, comptime xctx: anytype, comptime word: []c
             inline else => |tag| return bridgeResult(R, selectedCall(rctx, xctx, word, branchPack(raw, i, tag, {}), delegated)),
         }
     } else {
-        if (comptime @typeInfo(bridgeTagType(f.type)).@"enum".fields.len == 0) unreachable;
-        if (comptime info == .@"enum") {
+        if (comptime bridgeCases(f.type).len == 0) unreachable;
+        if (comptime info == .@"enum" or info == .bool) {
             switch (@field(raw, f.name)) {
                 inline else => |tag| return bridgeResult(R, selectedCall(rctx, xctx, word, branchPack(raw, i, tag, {}), delegated)),
             }
@@ -2186,6 +2222,8 @@ fn variantDescription(comptime Raw: type) []const u8 {
     for (@typeInfo(Raw).@"struct".fields) |f| {
         if (@typeInfo(f.type) == .@"enum" and f.is_comptime)
             description = description ++ " Input " ++ f.name ++ " = " ++ @typeName(f.type) ++ "." ++ @tagName(f.defaultValue().?) ++ ".";
+        if (f.type == bool and f.is_comptime)
+            description = description ++ " Input " ++ f.name ++ " = " ++ (if (f.defaultValue().?) "true." else "false.");
         if (@typeInfo(f.type) == .error_set and f.is_comptime)
             description = description ++ " Input " ++ f.name ++ " = error." ++ @errorName(f.defaultValue().?) ++ ".";
         if (variantOwner(f.type)) |U|
@@ -2339,8 +2377,8 @@ fn directMethod(comptime flat: Flat, comptime B: type) Method {
 
 fn directDemand(comptime ctx: anytype, comptime flat: Flat, comptime B: type) ?usize {
     for (@typeInfo(B).@"struct".fields) |field| {
-        if (!field.is_comptime and @typeInfo(field.type) == .@"enum")
-            return bodyEnumDemand(ctx, directMethod(flat, B), B, B);
+        if (!field.is_comptime and isFiniteSelector(field.type))
+            return bodySelectorDemand(ctx, directMethod(flat, B), B, B);
     }
     return null;
 }
@@ -2348,10 +2386,8 @@ fn directDemand(comptime ctx: anytype, comptime flat: Flat, comptime B: type) ?u
 fn directRet(comptime ctx: anytype, comptime flat: Flat, comptime B: type) type {
     if (directDemand(ctx, flat, B)) |index| {
         const field = @typeInfo(B).@"struct".fields[index];
-        const E = bridgeTagType(field.type);
         var result: type = noreturn;
-        for (@typeInfo(E).@"enum".fields) |case| {
-            const tag: E = @enumFromInt(case.value);
+        for (bridgeCases(field.type)) |tag| {
             result = addBridgeResult(result, directRet(ctx, flat, branchRaw(B, index, tag)), "anonymous function");
         }
         return result;
@@ -2934,12 +2970,17 @@ pub fn qualLeq(comptime ctx: anytype, comptime a: Qual, comptime b: Qual) Tri {
             .enum_value => |T| if (T == S) .yes else .no,
             else => .no,
         },
+        .bool_value => |S| switch (a) {
+            .bool_value => |T| if (T == S) .yes else .no,
+            else => .no,
+        },
         .error_value => |S| switch (a) {
             .error_value => |T| if (T == S) .yes else .no,
             else => .no,
         },
         .exact => |S| switch (a) {
             .type_value => if (S == type) .yes else .no,
+            .bool_value => if (S == bool) .yes else .no,
             .enum_value => |T| if (@TypeOf(T.Value) == S) .yes else .no,
             .error_value => |T| if (exactTypeLeq(@TypeOf(T.Value), S)) .yes else .no,
             .exact => |T| if (exactTypeLeq(T, S)) Tri.yes else Tri.no,
@@ -2948,6 +2989,7 @@ pub fn qualLeq(comptime ctx: anytype, comptime a: Qual, comptime b: Qual) Tri {
         },
         .pred => |Q| switch (a) {
             .type_value => if (Q(type)) .yes else .no,
+            .bool_value => if (Q(bool)) .yes else .no,
             .enum_value, .error_value => |T| if (Q(@TypeOf(T.Value))) .yes else .no,
             .exact => |T| if (@typeInfo(T) == .error_set) errorPredicateLeq(T, Q) else if (Q(T)) Tri.yes else Tri.no,
             .pred => |P| if (predLeq(ctx, P, Q)) Tri.yes else Tri.unknown,
@@ -3007,20 +3049,27 @@ fn qualMeet(comptime a: Qual, comptime b: Qual) ?Qual {
     return switch (a) {
         .type_value => |T| switch (b) {
             .type_value => |S| if (T == S) a else return null,
-            .enum_value, .error_value => null,
+            .enum_value, .bool_value, .error_value => null,
             .exact => |S| if (S == type) a else return null,
             .pred => |Q| if (Q(type)) a else return null,
             .bare, .tvar => a,
         },
         .enum_value => |T| switch (b) {
-            .type_value, .error_value => null,
+            .type_value, .bool_value, .error_value => null,
             .enum_value => |S| if (T == S) a else null,
             .exact => |S| if (@TypeOf(T.Value) == S) a else null,
             .pred => |Q| if (Q(@TypeOf(T.Value))) a else null,
             .bare, .tvar => a,
         },
+        .bool_value => |T| switch (b) {
+            .type_value, .enum_value, .error_value => null,
+            .bool_value => |S| if (T == S) a else null,
+            .exact => |S| if (S == bool) a else null,
+            .pred => |Q| if (Q(bool)) a else null,
+            .bare, .tvar => a,
+        },
         .error_value => |T| switch (b) {
-            .type_value, .enum_value => null,
+            .type_value, .enum_value, .bool_value => null,
             .error_value => |S| if (T == S) a else null,
             .exact => |S| if (exactTypeLeq(@TypeOf(T.Value), S)) a else null,
             .pred => |Q| if (Q(@TypeOf(T.Value))) a else null,
@@ -3028,6 +3077,7 @@ fn qualMeet(comptime a: Qual, comptime b: Qual) ?Qual {
         },
         .exact => |T| switch (b) {
             .type_value => if (T == type) b else return null,
+            .bool_value => if (T == bool) b else null,
             .enum_value => |S| if (@TypeOf(S.Value) == T) b else null,
             .error_value => |S| if (exactTypeLeq(@TypeOf(S.Value), T)) b else null,
             .exact => |S| if (T == S) a else if (@typeInfo(T) == .error_set and @typeInfo(S) == .error_set) blk: {
@@ -3044,6 +3094,7 @@ fn qualMeet(comptime a: Qual, comptime b: Qual) ?Qual {
         },
         .pred => |P| switch (b) {
             .type_value => if (P(type)) b else return null,
+            .bool_value => if (P(bool)) b else null,
             .enum_value, .error_value => |S| if (P(@TypeOf(S.Value))) b else null,
             .exact => |S| if (@typeInfo(S) == .error_set) errorPredicateMeet(S, P) else if (P(S)) b else null,
             .pred => |Q| if (P == Q) a else Qual{ .pred = conj(P, Q) },
@@ -4324,4 +4375,145 @@ test "lexical word aliases reify at use while ordinary constants stay values" {
     try std.testing.expect(staticValue(comptime lexicalValueInfo(.{Origin}, identity, @TypeOf(.{}), &.{})) == i64);
     try std.testing.expect(comptime flatCreatesCallable(.{ .ops = &.{alias}, .result = .{ .local = 0 } }));
     try std.testing.expect(comptime !flatCreatesCallable(.{ .ops = &.{identity}, .result = .{ .local = 0 } }));
+}
+
+test "boolean cases use ordinary specificity and preserve runtime forwarding" {
+    const M = struct {
+        pub const choose = MultiMethod("choose", &.{
+            .{ .name = "choose", .signature = &.{.{ .name = "flag", .qual = .{ .exact = bool } }}, .body = .{ .ground = GroundConst(1) } },
+            .{ .name = "choose", .signature = &.{.{ .name = "flag", .qual = .{ .bool_value = true } }}, .body = .{ .ground = GroundConst(2) } },
+        });
+        pub const forward = MultiMethod("forward", &.{.{ .name = "forward", .signature = &.{.{ .name = "flag", .qual = .bare }}, .body = .{ .ops = .{
+            .ops = &.{.{ .callee = "choose", .args = &.{.{ .param = 0 }} }},
+            .result = .{ .local = 0 },
+        } } }});
+        pub const identity = MultiMethod("identity", &.{.{ .name = "identity", .signature = &.{.{ .name = "flag", .qual = .bare }}, .body = .{ .ops = .{ .ops = &.{}, .result = .{ .param = 0 } } } }});
+        pub const independent = MultiMethod("independent", &.{.{ .name = "independent", .signature = &.{ .{ .name = "a", .qual = .bare }, .{ .name = "b", .qual = .bare } }, .body = .{ .ops = .{
+            .ops = &.{
+                .{ .callee = "choose", .args = &.{.{ .param = 0 }} },
+                .{ .callee = "choose", .args = &.{.{ .param = 1 }} },
+                .{ .kind = .pack, .args = &.{ .{ .local = 0 }, .{ .local = 1 } } },
+            },
+            .result = .{ .local = 2 },
+        } } }});
+    };
+    const Override = struct {
+        pub const choose = MultiMethod("choose", &.{.{ .name = "choose", .signature = &.{.{ .name = "flag", .qual = .{ .bool_value = true } }}, .body = .{ .ground = GroundConst(9) } }});
+    };
+    var flag = false;
+    try std.testing.expectEqual(@as(i64, 1), call(.{M}, "choose", .{flag}));
+    flag = true;
+    try std.testing.expectEqual(@as(i64, 2), call(.{M}, "choose", .{flag}));
+    try std.testing.expectEqual(@as(i64, 9), call(.{ Override, M }, "forward", .{flag}));
+    try std.testing.expect(comptime bridgeField(.{M}, "identity", struct { bool }) == null);
+    try std.testing.expect(comptime bridgeField(.{M}, "forward", struct { bool }) == null);
+    try std.testing.expect(comptime bridgeField(.{M}, "independent", struct { bool, bool }) == null);
+    const result = call(.{M}, "independent", .{ flag, !flag });
+    try std.testing.expectEqual(@as(i64, 2), result.@"0");
+    try std.testing.expectEqual(@as(i64, 1), result.@"1");
+    try std.testing.expect(call(.{M}, "identity", .{flag}));
+    const F = BoundWord(.{M}, "choose", .{});
+    try std.testing.expectEqualStrings("incomplete", (CallableAnalysis(F, struct { bool }){}).status);
+    try std.testing.expectEqualStrings("selected", (CallableAnalysis(F, struct { comptime @"0": bool = true }){}).status);
+}
+
+test "boolean guards exact rests and signature relations share finite facts" {
+    const M = struct {
+        pub const guarded = MultiMethod("guarded", &.{
+            .{ .name = "guarded", .signature = &.{.{ .name = "flag", .qual = .{ .exact = bool } }}, .body = .{ .ground = GroundConst(0) } },
+            .{ .name = "guarded", .signature = &.{.{ .name = "flag", .qual = .{ .exact = bool } }}, .value_guards = &.{.{ .input = "flag", .body = .{ .ops = &.{}, .result = .{ .param = 0 } } }}, .body = .{ .ground = GroundConst(1) } },
+        });
+        pub const allTrue = MultiMethod("allTrue", &.{
+            .{ .name = "allTrue", .signature = &.{.{ .name = "flags", .rest = true, .qual = .{ .exact = bool } }}, .body = .{ .ground = GroundConst(0) } },
+            .{ .name = "allTrue", .signature = &.{.{ .name = "flags", .rest = true, .qual = .{ .bool_value = true } }}, .body = .{ .ground = GroundConst(1) } },
+        });
+        pub const repeated = MultiMethod("repeated", &.{.{ .name = "repeated", .signature = &.{
+            .{ .name = "yes", .qual = .{ .bool_value = true } }, .{ .name = "yes", .qual = .{ .bool_value = true } },
+        }, .body = .{ .ground = GroundConst(2) } }});
+    };
+    var flag = false;
+    try std.testing.expectEqual(@as(i64, 0), call(.{M}, "guarded", .{flag}));
+    flag = true;
+    try std.testing.expectEqual(@as(i64, 1), call(.{M}, "guarded", .{flag}));
+    try std.testing.expectEqual(@as(i64, 1), call(.{M}, "allTrue", .{ flag, flag }));
+    try std.testing.expectEqual(@as(i64, 0), call(.{M}, "allTrue", .{ flag, !flag }));
+    const known = struct { comptime @"0": bool = true, comptime @"1": bool = true }{};
+    try std.testing.expectEqual(@as(i64, 2), call(.{M}, "repeated", known));
+    const yes = valueQual(true);
+    const no = valueQual(false);
+    try std.testing.expectEqual(Tri.yes, qualLeq(.{}, yes, .{ .exact = bool }));
+    try std.testing.expectEqual(Tri.no, qualLeq(.{}, yes, no));
+    try std.testing.expect(qualMeet(yes, no) == null);
+    try std.testing.expectEqual(true, qualMeet(.{ .exact = bool }, yes).?.bool_value);
+}
+
+test "boolean branch results join success and error without running both arms" {
+    const Result = struct { value: i64 };
+    const Good = struct {
+        pub fn Ret(comptime _: type) type {
+            return Result;
+        }
+        pub fn run(b: anytype) Result {
+            b.count.* += 1;
+            return .{ .value = b.value };
+        }
+    };
+    const Bad = struct {
+        pub fn Ret(comptime _: type) type {
+            return error{ShapeMismatch};
+        }
+        pub fn run(b: anytype) error{ShapeMismatch} {
+            b.count.* += 10;
+            return error.ShapeMismatch;
+        }
+    };
+    const M = struct {
+        pub const checked = MultiMethod("checked", &.{
+            .{ .name = "checked", .signature = &.{ .{ .name = "flag", .qual = .{ .bool_value = true } }, .{ .name = "value", .qual = .bare }, .{ .name = "count", .qual = .bare } }, .body = .{ .ground = Good } },
+            .{ .name = "checked", .signature = &.{ .{ .name = "flag", .qual = .{ .bool_value = false } }, .{ .name = "value", .qual = .bare }, .{ .name = "count", .qual = .bare } }, .body = .{ .ground = Bad } },
+        });
+    };
+    var count: usize = 0;
+    var flag = true;
+    const good = call(.{M}, "checked", .{ flag, @as(i64, 17), &count });
+    try std.testing.expect(@TypeOf(good) == error{ShapeMismatch}!Result);
+    try std.testing.expectEqual(@as(i64, 17), (try good).value);
+    try std.testing.expectEqual(@as(usize, 1), count);
+    flag = false;
+    try std.testing.expectError(error.ShapeMismatch, call(.{M}, "checked", .{ flag, @as(i64, 17), &count }));
+    try std.testing.expectEqual(@as(usize, 11), count);
+}
+
+test "boolean type demand composes through named and anonymous callables" {
+    const Width = struct {
+        pub fn Ret(comptime _: type) type {
+            return i64;
+        }
+        pub fn run(b: anytype) i64 {
+            return @sizeOf(b.T);
+        }
+    };
+    const Types = struct {
+        pub const choose = MultiMethod("choose", &.{
+            .{ .name = "choose", .signature = &.{.{ .name = "flag", .qual = .{ .bool_value = false } }}, .body = .{ .ops = .{ .ops = &.{}, .result = .{ .type_value = u8 } } } },
+            .{ .name = "choose", .signature = &.{.{ .name = "flag", .qual = .{ .bool_value = true } }}, .body = .{ .ops = .{ .ops = &.{}, .result = .{ .type_value = u32 } } } },
+        });
+        pub const width = MultiMethod("width", &.{.{ .name = "width", .signature = &.{.{ .name = "T", .qual = .{ .exact = type } }}, .body = .{ .ground = Width } }});
+        pub const through = MultiMethod("through", &.{.{ .name = "through", .signature = &.{ .{ .name = "f", .qual = .bare }, .{ .name = "flag", .qual = .bare } }, .body = .{ .ops = .{ .ops = &.{
+            .{ .kind = .apply, .target = .{ .param = 0 }, .args = &.{.{ .param = 1 }} },
+            .{ .callee = "width", .args = &.{.{ .local = 0 }} },
+        }, .result = .{ .local = 1 } } } }});
+    };
+    const choice = ClosureDef{ .id = "boolean-type", .signature = &.{.{ .name = "flag", .qual = .bare }}, .body = .{ .ops = &.{.{ .callee = "choose", .args = &.{.{ .param = 0 }} }}, .result = .{ .local = 0 } } };
+    const F = Closure(.{Types}, &choice, @TypeOf(.{}));
+    var flag = true;
+    try std.testing.expectEqual(@as(i64, 4), call(.{Types}, "through", .{ F{ .captures = .{} }, flag }));
+    flag = false;
+    try std.testing.expectEqual(@as(i64, 1), call(.{Types}, "through", .{ BoundWord(.{Types}, "choose", .{}){}, flag }));
+    const captured = ClosureDef{ .id = "captured-boolean-type", .signature = &.{}, .captures = &.{"flag"}, .body = .{ .ops = &.{
+        .{ .callee = "choose", .args = &.{.{ .param = 0 }} },
+        .{ .callee = "width", .args = &.{.{ .local = 0 }} },
+    }, .result = .{ .local = 1 } } };
+    const C = Closure(.{Types}, &captured, struct { flag: bool });
+    try std.testing.expectEqual(@as(i64, 1), apply(C{ .captures = .{ .flag = flag } }, .{}));
 }

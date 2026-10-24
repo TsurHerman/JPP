@@ -1,0 +1,98 @@
+using Base
+using Base.Reflection
+using provider
+using bridge
+using first
+using second
+
+Yes = true
+No = false
+Counter = zig{ struct { pub var calls: i64 = 0; } }
+
+runtimeBool(value::bool)::bool = zig{ value }
+identity(value) = value
+keep(f) = f
+runtimeFields(pack)::bool = zig{
+    blk: {
+        inline for (@typeInfo(@TypeOf(pack)).@"struct".fields) |field| {
+            if (field.is_comptime) break :blk false;
+        }
+        break :blk true;
+    }
+}
+
+onlyTrue(true) = 7
+classify(true) = 10
+classify(false) = 20
+preferExact(::bool) = 0
+preferExact(true) = 1
+named(Yes) = 11
+named(No) = 22
+sameNamed(Yes, Yes) = 33
+allTrue(true...) = 9
+allTrue(values::bool...) = 0
+
+enabled(value::bool) = value
+guarded(flag::bool) where enabled(flag) = "enabled"
+guarded(::bool) = "disabled"
+exactAboveGuard(true) = 1
+exactAboveGuard(flag::bool) where enabled(flag) = 2
+exactAboveGuard(::bool) = 3
+
+width(true) = uint32
+width(false) = uint64
+readAs(bytes::string, T::type)::uint64 = zig{ std.mem.readInt(T, bytes[0..@sizeOf(T)], .little) }
+decode(flag::bool, bytes::string) = readAs(bytes, width(flag))
+decodeWith(f, flag::bool, bytes::string) = readAs(bytes, f(flag))
+narrow()::uint64 = zig{ 0x04030201 }
+wide()::uint64 = zig{ 0x0807060504030201 }
+
+independent(a::bool, b::bool, c::bool, d::bool) = {
+    check("independent Booleans remain runtime in their coordinator", runtimeFields((a, b, c, d)), true)
+    classify(a) + classify(b) + classify(c) + classify(d)
+}
+
+produce(value::bool) = counted(Counter, value)
+counted(T::type, value::bool)::bool = zig{ blk: { T.calls += 1; break :blk value; } }
+calls() = readCalls(Counter)
+readCalls(T::type)::int64 = zig{ T.calls }
+
+main() = {
+    check("a known Boolean needs only its own branch", onlyTrue(Yes), 7)
+    check("runtime true selects its literal pattern", classify(runtimeBool(true)), 10)
+    check("runtime false selects its literal pattern", classify(runtimeBool(false)), 20)
+    check("a Boolean literal pattern outranks its typed default", preferExact(runtimeBool(true)), 1)
+    check("the typed default covers the other Boolean", preferExact(runtimeBool(false)), 0)
+    check("named true constant remains an exact value pattern", named(runtimeBool(true)), 11)
+    check("named false constant remains an exact value pattern", named(runtimeBool(false)), 22)
+    check("repeated named exact Boolean patterns are valid", sameNamed(Yes, Yes), 33)
+    check("exact Boolean rest checks every supplied value", allTrue(Yes, Yes), 9)
+    check("Boolean rest rejects one false value", allTrue(runtimeBool(true), runtimeBool(false)), 0)
+    check("a Boolean value guard selects true", guarded(runtimeBool(true)), "enabled")
+    check("a Boolean value guard leaves the typed false default", guarded(runtimeBool(false)), "disabled")
+    check("an exact Boolean remains above a guarded default", exactAboveGuard(runtimeBool(true)), 1)
+    check("a rejected Boolean guard does not hide the default", exactAboveGuard(runtimeBool(false)), 3)
+    check("generic Boolean forwarding preserves runtime data", runtimeFields((identity(runtimeBool(true)),)), true)
+    check("separate Boolean decisions do not split their coordinator", independent(runtimeBool(true), runtimeBool(false), runtimeBool(true), runtimeBool(false)), 60)
+
+    bytes = "\x01\x02\x03\x04\x05\x06\x07\x08"
+    check("true can choose a consumed intermediate type", decode(runtimeBool(true), bytes), narrow())
+    check("false can choose a consumed intermediate type", decode(runtimeBool(false), bytes), wide())
+    selector = keep() do flag { width(flag) }
+    check("Boolean type demand passes through a callback", decodeWith(selector, runtimeBool(false), bytes), wide())
+    exactCallback = keep() do true, value { value }
+    check("a callback can have an exact Boolean input", exactCallback(Yes, 17), 17)
+
+    check("receiver context has more specific true policy", receiverDecision(runtimeBool(true)), 100)
+    check("receiver context has more specific false policy", receiverDecision(runtimeBool(false)), 200)
+    check("a named callback retains its passing context", invoke(decision, runtimeBool(true)), 5)
+    check("an anonymous callback retains its passing context", invoke(runtimeBool(false)) do flag { decision(flag) }, 5)
+    check("equal true patterns use caller import position", tie(runtimeBool(true)), 1)
+    check("equal false patterns use caller import position", tie(runtimeBool(false)), 2)
+
+    check("unresolved Boolean reflection reports incomplete", analyze(classify, (runtimeBool(true),)).status, "incomplete")
+    check("known Boolean reflection can select", analyze(classify, (Yes,)).status, "selected")
+    check("a Boolean producer true result is dispatched", classify(produce(true)), 10)
+    check("a Boolean producer false result is dispatched", classify(produce(false)), 20)
+    check("Boolean producers are evaluated once", calls(), 2)
+}

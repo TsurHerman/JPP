@@ -132,8 +132,9 @@ reported as `order_identity` and `order_default`, without an invented method
 index. A runtime case-sensitive call must report its branch
 obligation or an explicitly incomplete analysis, never a fabricated single winner.
 Ordinary execution turns unsuccessful outcomes into the existing diagnostics.
-The initial interface reports `incomplete` for bound-word analysis requiring
-runtime enum/sum branches; it does not yet expose those branch plans or a
+The initial interface conservatively reports `incomplete` for bound-word analysis
+with unresolved runtime enum/Boolean/sum inputs, even if a generic execution
+path would not split them. It does not yet expose those branch plans or a
 coordinate-by-coordinate dominance proof.
 
 Selection, body type checking, and universal contracts remain different claims.
