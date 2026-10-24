@@ -13,6 +13,9 @@
       "include": "#export"
     },
     {
+      "include": "#binary-declaration"
+    },
+    {
       "include": "#method"
     },
     {
@@ -175,7 +178,7 @@
       "end": "(?=;|#)|$",
       "patterns": [
         {
-          "match": "(?:[A-Za-z_][A-Za-z_0-9]*|<:|==|&&|\\|\\||[+*/<>\\-])",
+          "match": "(?:[A-Za-z_][A-Za-z_0-9]*|<:|[!$%&*+/<=>?^|~\\-]+)",
           "name": "entity.name.function.export.jpp"
         },
         {
@@ -185,7 +188,7 @@
     },
     "method": {
       "comment": "Recognize declaration-shaped lines; call expressions have their own nested context. No name lookup or capitalization assumptions.",
-      "begin": "(?:^|(?<=;))[ \\t]*((?:[A-Za-z_][A-Za-z_0-9]*|<:|==|&&|\\|\\||[+*/<>\\-]))([ \\t]*)(\\()(?=[^()#]*\\)[ \\t]*(?:::|where\\b|=(?!=))|[^()]*$)",
+      "begin": "(?:^|(?<=;))[ \\t]*((?:[A-Za-z_][A-Za-z_0-9]*|<:|[!$%&*+/<=>?^|~\\-]+))([ \\t]*)(\\()(?=[^()#]*\\)[ \\t]*(?:::|where\\b|(?<![!$%&*+/<=>?^|~\\-])=(?![!$%&*+/<=>?^|~\\-]))|[^()]*$)",
       "beginCaptures": {
         "1": {
           "name": "entity.name.function.definition.jpp"
@@ -241,7 +244,7 @@
           "name": "keyword.control.where.jpp"
         }
       },
-      "end": "(?=(?<![=])=(?!=))",
+      "end": "(?=(?<![!$%&*+/<=>?^|~\\-])=(?![!$%&*+/<=>?^|~\\-]))",
       "name": "meta.guard.jpp",
       "patterns": [
         {
@@ -280,11 +283,11 @@
       "name": "support.type.jpp"
     },
     "module-binding": {
-      "match": "(?:^|(?<=;))[ \\t]*([A-Za-z_][A-Za-z_0-9]*)(?=[ \\t]*=(?!=))",
+      "match": "(?:^|(?<=;))[ \\t]*([A-Za-z_][A-Za-z_0-9]*)(?=[ \\t]*(?<![!$%&*+/<=>?^|~\\-])=(?![!$%&*+/<=>?^|~\\-]))",
       "name": "variable.other.constant.module.jpp"
     },
     "local-binding": {
-      "match": "\\b[A-Za-z_][A-Za-z_0-9]*(?=[ \\t]*=(?!=))",
+      "match": "\\b[A-Za-z_][A-Za-z_0-9]*(?=[ \\t]*(?<![!$%&*+/<=>?^|~\\-])=(?![!$%&*+/<=>?^|~\\-]))",
       "name": "variable.other.constant.local.jpp"
     },
     "block": {
@@ -310,7 +313,7 @@
       ]
     },
     "call": {
-      "begin": "\\b([A-Za-z_][A-Za-z_0-9]*)([ \\t]*)(\\()",
+      "begin": "(?<![A-Za-z_0-9!$%&*+/<=>?^|~\\-])((?:[A-Za-z_][A-Za-z_0-9]*|<:|[!$%&*+/<=>?^|~\\-]+))([ \\t]*)(\\()",
       "end": "\\)",
       "beginCaptures": {
         "1": {
@@ -366,7 +369,7 @@
       },
       "patterns": [
         {
-          "match": "\\b[A-Za-z_][A-Za-z_0-9]*(?=[ \\t]*=(?!=))",
+          "match": "\\b[A-Za-z_][A-Za-z_0-9]*(?=[ \\t]*(?<![!$%&*+/<=>?^|~\\-])=(?![!$%&*+/<=>?^|~\\-]))",
           "name": "variable.other.property.named.jpp"
         },
         {
@@ -400,20 +403,24 @@
           "name": "keyword.operator.annotation.predicate.jpp"
         },
         {
-          "match": "==|[<>]",
+          "match": "(?:==|[<>])(?![!$%&*+/<=>?^|~\\-])",
           "name": "keyword.operator.comparison.jpp"
         },
         {
-          "match": "&&|\\|\\|",
+          "match": "(?:&&|\\|\\|)(?![!$%&*+/<=>?^|~\\-])",
           "name": "keyword.operator.logical.jpp"
         },
         {
-          "match": "[+*/\\-]",
+          "match": "(?:[+*/\\-])(?![!$%&*+/<=>?^|~\\-])",
           "name": "keyword.operator.arithmetic.jpp"
         },
         {
-          "match": "=",
+          "match": "(?<![!$%&*+/<=>?^|~\\-])=(?![!$%&*+/<=>?^|~\\-])",
           "name": "keyword.operator.assignment.jpp"
+        },
+        {
+          "match": "[!$%&*+/<=>?^|~\\-]+",
+          "name": "keyword.operator.custom.jpp"
         }
       ]
     },
@@ -486,6 +493,47 @@
         {
           "match": "\\b[A-Za-z_][A-Za-z_0-9]*\\b",
           "name": "variable.other.jpp"
+        }
+      ]
+    },
+    "binary-declaration": {
+      "begin": "(@defineBinaryKeyword)\\b[ \\t]*(\\()",
+      "beginCaptures": {
+        "1": {
+          "name": "keyword.control.syntax.jpp"
+        },
+        "2": {
+          "name": "punctuation.section.arguments.begin.jpp"
+        }
+      },
+      "end": "\\)",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.section.arguments.end.jpp"
+        }
+      },
+      "name": "meta.binary-declaration.jpp",
+      "patterns": [
+        {
+          "include": "#comment"
+        },
+        {
+          "include": "#string"
+        },
+        {
+          "match": "\\b(?:left|right|none)\\b",
+          "name": "keyword.control.associativity.jpp"
+        },
+        {
+          "match": "\\b[0-9]+\\b",
+          "name": "constant.numeric.jpp"
+        },
+        {
+          "match": "(?:[A-Za-z_][A-Za-z_0-9]*|<:|[!$%&*+/<=>?^|~\\-]+)",
+          "name": "entity.name.function.definition.jpp"
+        },
+        {
+          "include": "#punctuation"
         }
       ]
     }

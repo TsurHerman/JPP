@@ -1,0 +1,2 @@
+@defineBinaryKeyword(join, 256)
+main() = 0

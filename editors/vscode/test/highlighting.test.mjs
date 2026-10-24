@@ -173,6 +173,45 @@ for (const embedded of [false, true]) {
     assert.equal(state.depth, 1);
   });
 
+  test(`binary declarations and punctuation words with ${mode}`, () => {
+    const source = [
+      '@defineBinaryKeyword(blend, 15)',
+      '@defineBinaryKeyword(=>, 30, right) # pair builder',
+      '@defineBinaryKeyword("%%", 20, none)',
+      '@defineBinaryKeyword(',
+      '  +%, 10, left)',
+      'export blend, =>, %%, +%',
+      '=>(a, b) = (a, b)',
+      'accept(x) where x >= 2 = x',
+      'main() = { saved = =>(1, 2); saved.0 %% 3 +% 4 + 5; 2 == 2 }',
+    ].join('\n');
+    const { lines, state } = tokenize(grammar, source);
+    has(lines[0], '@defineBinaryKeyword', 'keyword.control.syntax.jpp');
+    has(lines[0], 'blend', 'entity.name.function.definition.jpp');
+    has(lines[0], '15', 'constant.numeric.jpp');
+    has(lines[1], '=>', 'entity.name.function.definition.jpp');
+    has(lines[1], 'right', 'keyword.control.associativity.jpp');
+    has(lines[1], '# pair builder', 'comment.line.number-sign.jpp');
+    has(lines[2], '"%%"', 'string.quoted.double.jpp');
+    has(lines[2], 'none', 'keyword.control.associativity.jpp');
+    has(lines[4], '+%', 'entity.name.function.definition.jpp');
+    has(lines[4], 'left', 'keyword.control.associativity.jpp');
+    for (const word of ['blend', '=>', '%%', '+%']) {
+      has(lines[5], word, 'entity.name.function.export.jpp');
+    }
+    has(lines[6], '=>', 'entity.name.function.definition.jpp');
+    has(lines[7], '>=', 'keyword.operator.custom.jpp');
+    has(lines[7], '>=', 'meta.guard.jpp');
+    assert.ok(!lines[7].at(-1).scopes.includes('meta.guard.jpp'));
+    has(lines[8], 'saved', 'variable.other.constant.local.jpp');
+    has(lines[8], '=>', 'entity.name.function.call.jpp');
+    has(lines[8], '%%', 'keyword.operator.custom.jpp');
+    has(lines[8], '+%', 'keyword.operator.custom.jpp');
+    has(lines[8], '+', 'keyword.operator.arithmetic.jpp');
+    has(lines[8], '==', 'keyword.operator.comparison.jpp');
+    assert.equal(state.depth, 1);
+  });
+
   test(`repository source boundaries with ${mode}`, async () => {
     const files = [...await sources(join(repo, 'Base')), ...await sources(join(repo, 'tests'))];
     assert.ok(files.length > 200);

@@ -1,0 +1,2 @@
+@defineBinaryKeyword(".", 40)
+main() = 0

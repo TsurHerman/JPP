@@ -1,0 +1,2 @@
+@defineBinaryKeyword(+, 11)
+main() = 0

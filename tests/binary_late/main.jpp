@@ -1,0 +1,3 @@
+first() = 0
+@defineBinaryKeyword(join, 10)
+main() = 0

@@ -16,7 +16,9 @@
         "source.jpp keyword.control.jpp",
         "source.jpp keyword.control.import.jpp",
         "source.jpp keyword.control.export.jpp",
-        "source.jpp keyword.control.where.jpp"
+        "source.jpp keyword.control.where.jpp",
+        "source.jpp keyword.control.syntax.jpp",
+        "source.jpp keyword.control.associativity.jpp"
       ],
       "settings": {
         "foreground": "#C792EA",
@@ -230,7 +232,8 @@
     {
       "name": "JPP vivid: arithmetic",
       "scope": [
-        "source.jpp keyword.operator.arithmetic.jpp"
+        "source.jpp keyword.operator.arithmetic.jpp",
+        "source.jpp keyword.operator.custom.jpp"
       ],
       "settings": {
         "foreground": "#E6D6BD",

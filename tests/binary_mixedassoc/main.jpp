@@ -1,0 +1,5 @@
+@defineBinaryKeyword(leftJoin, 30, left)
+@defineBinaryKeyword(rightJoin, 30, right)
+leftJoin(a, b) = (a, b)
+rightJoin(a, b) = (a, b)
+main() = 1 leftJoin 2 rightJoin 3

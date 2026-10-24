@@ -1,0 +1,2 @@
+@defineUnaryKeyword(!, 30)
+main() = 0

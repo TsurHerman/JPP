@@ -1,0 +1,3 @@
+@defineBinaryKeyword(%%, 20)
+export %%
+%%(a, b) = (a, b)

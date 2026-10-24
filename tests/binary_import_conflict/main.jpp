@@ -1,0 +1,3 @@
+using left
+using right
+main() = 0

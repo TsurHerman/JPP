@@ -11,7 +11,7 @@ and rendering tools use Node.js 22+; the installed grammar needs no Node setup.
 ## The pipeline
 
 ```
-tests/*.jpp --(jppc: parse -> ANF -> print)--> gen/*.zig --(zig + src/jpp.zig at comptime)--> native
+tests/*.jpp --(jppc: headers/import syntax -> parse bodies -> ANF -> print)--> gen/*.zig --(zig + src/jpp.zig at comptime)--> native
 ```
 
 Everything through `zig build`:
@@ -41,6 +41,15 @@ uses that facade when present. Mutual imports share a public interface while
 retaining local-before-import precedence from the caller's first entry; private
 definitions remain file-local. Generated module/unit names use injective
 byte escaping so module identities survive case-insensitive filesystems.
+
+Binary syntax follows the exported word. A library can declare
+`@defineBinaryKeyword(blend, 15)` and `export blend`; its importers can then write
+`a blend b`. The optional third argument is `left` (default), `right`, or `none`;
+larger precedence numbers bind more tightly. Put directives before methods and
+constants. Headers are resolved before bodies are parsed, so re-exports and
+cycles carry the same syntax while conflicting visible declarations error.
+The standard operator declarations live in `src/syntax.jpp`; that shared
+bootstrap adds syntax without importing implementations. See README §4.
 
 For a larger runnable example, read [the checkout case study](tests/checkout/test.md):
 
@@ -186,7 +195,8 @@ pack syntax, and module paths; they do not reach Zig compilation.
 | `RUNNING.md` | this file |
 | `build.zig` | orchestrator (ratified: zig build drives jpp) |
 | `src/jpp.zig` | the machinery: methods-as-data interpreters, dispatch, `<:` order, collapse — executes at COMPTIME inside generated code; machinery tests live inline |
-| `src/jppc.zig` | the transpiler: lexer -> parser -> ANF -> data-literal printer -> module graph -> driver; parsing/normalization stay file-local, dispatch stays in jpp.zig |
+| `src/jppc.zig` | the transpiler: lexer -> headers/module graph/imported syntax -> body parser -> ANF -> data-literal printer -> driver; body parsing/normalization stay file-local, dispatch stays in jpp.zig |
+| `src/syntax.jpp` | syntax-only bootstrap: standard binary-word precedence and associativity declared with `@defineBinaryKeyword` |
 | `src/ast.zig` | the ratified three-layer AST model (Expr/Method/FlatBody); jppc does not consume it yet — acknowledged debt |
 | `tests/` | the language cases: each folder a tree; programs are root modules that define `main` (see `tests/README.md`) |
 | `Base/` | the jpp library namespace — foundation plus explicit Memory, Scope, Reflection, FixedArray, Complex and LinearAlgebra modules; source modules can shadow matching bundled paths. Explicit `using Base.Zig` exposes native namespaces/types/constants; native calls still use `zig{}`. |

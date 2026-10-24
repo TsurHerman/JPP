@@ -69,6 +69,23 @@ classes, which no single-inheritance tree can express), `lattice_bridge`
 class with no method of its own),
 `export_gate` (negative: an unexported word is invisible).
 
+Binary-word declarations have their own syntax promises. `binary_keywords`
+checks authored precedence and association, identifier and punctuation words,
+prefix/callback uses, guards, source evaluation order, explicit parentheses,
+and unchanged standard grouping. `binary_conflict`, `binary_precedence`,
+`binary_associativity`, `binary_reserved`, `binary_late`, `binary_malformed`
+and `binary_unknown_directive` reject invalid declarations.
+`binary_nonassoc`, `binary_mixedassoc` and `binary_mixedassoc_right` require parentheses for conflicting
+same-precedence chains. `binary_undeclared` rejects infix syntax without a
+declaration; `binary_missing_word` proves syntax supplies no implementation or
+lexical word declaration. `binary_imports` carries syntax with exported words
+through imports, facades, reexports, cycles and wildcard aggregation while
+retaining lexical grouping and ordinary caller overrides. `binary_private_syntax`
+rejects syntax leaked from a private word; `binary_import_conflict` rejects
+incompatible declarations exposed by imports, and `binary_wildcard_conflict`
+checks the same rule through a sibling aggregate. An unused aggregate cannot
+introduce such a conflict into a facade that selects only one provider.
+
 The declaration and type-value boundary cases are `declaration_names`,
 `type_values`, `type_bindings`, `undeclared_order`, `unused_input`,
 `unused_ground`, `unused_untyped_ground`, `unused_anonymous`, `any`, and

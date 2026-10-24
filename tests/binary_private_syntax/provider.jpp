@@ -1,0 +1,5 @@
+@defineBinaryKeyword(%%, 20)
+export probe
+
+%%(a, b) = (a, b)
+probe() = 1 %% 2

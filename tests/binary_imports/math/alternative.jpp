@@ -1,0 +1,4 @@
+@defineBinaryKeyword(<+>, 40, right)
+export <+>
+
+<+>(a, b) = (a, b)

@@ -4,7 +4,7 @@ A declarative TextMate grammar for `.jpp` files in VS Code, Cursor, and other
 editors that accept VS Code language extensions. It follows the running syntax
 in `src/jppc.zig`: `#` comments, strings and escapes, numbers, booleans, imports,
 exports, `where`, words/calls, type and predicate annotations, operators,
-projections, packs, and `...` rests/splats. Separate scopes identify method
+`@defineBinaryKeyword` declarations, projections, packs, and `...` rests/splats. Separate scopes identify method
 declarations, signature inputs, module constants, local binding sites, named
 fields, exact member-path patterns (including enum/error cases), guard calls,
 and type versus predicate annotations. Standard scopes work with editor themes;
@@ -27,6 +27,12 @@ an ordinary name, and capitalization is not treated as a type declaration. Color
 does not establish that it compiles. In particular, the editor handles Zig
 comments/characters/multiline strings while the current transpiler's ground
 capture only skips double-quoted strings when counting braces.
+
+Binary declarations color the directive, declared word, numeric precedence and
+`left`/`right`/`none` associativity separately. Custom punctuation words are
+recognized in definitions, exports, calls and expressions. Identifier infix
+uses keep ordinary name coloring: the grammar does not follow imports to decide
+which identifiers have binary syntax or validate declaration conflicts.
 
 ## Install in VS Code or Cursor
 

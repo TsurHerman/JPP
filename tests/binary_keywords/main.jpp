@@ -1,0 +1,77 @@
+@defineBinaryKeyword(%%, 15)
+using Base
+@defineBinaryKeyword("**", 30, right)
+export %%
+@defineBinaryKeyword(without, 10)
+@defineBinaryKeyword("without", 10, left)
+@defineBinaryKeyword(+, 10)
+@defineBinaryKeyword(join, 30, none)
+@defineBinaryKeyword(leftJoin, 30, left)
+@defineBinaryKeyword(loose, 0)
+@defineBinaryKeyword(tight, 255, right)
+@defineBinaryKeyword(atLeast, 8, none)
+@defineBinaryKeyword(combine, 15)
+
+# @defineBinaryKeyword(+, 99) is a comment, not a declaration.
+%%(a::int64, b::int64) = a * 10 + b
+**(a::int64, b::int64) = a * 10 + b
+without(a::int64, b::int64) = a - b
+join(a::int64, b::int64) = a * 10 + b
+leftJoin(a::int64, b::int64) = a * 10 + b
+loose(a::int64, b::int64) = a * 10 + b
+tight(a::int64, b::int64) = a * 10 + b
+atLeast(value::int64, limit::int64)::bool = zig{ value >= limit }
+
+threshold = 10
+slow = 5
+fast = 20
+mode(value::int64) where value atLeast threshold = "fast"
+mode(::int64) = "slow"
+
+invoke(f, a, b) = f(a, b)
+invokeInfix(combine, a, b) = a combine b
+apply(f, value) = f(value)
+
+next()::int64 = zig{
+    blk: {
+        const State = struct {
+            var count: i64 = 0;
+        };
+        State.count += 1;
+        break :blk State.count;
+    }
+}
+
+groundText()::string = zig{
+    // @defineBinaryKeyword(+, 99) remains opaque native source.
+    "@defineBinaryKeyword(+, 99)"
+}
+
+main() = {
+    check("declared punctuation has its authored precedence", 1+2%%3*4, 33)
+    check("omitted associativity groups left", 9 without 3 without 1, 5)
+    check("right associativity groups the right operand", 1**2**3, 33)
+    check("parentheses override right associativity", (1 ** 2) ** 3, 123)
+    check("nonassociative words allow explicit left grouping", (1 join 2) join 3, 123)
+    check("nonassociative words allow explicit right grouping", 1 join (2 join 3), 33)
+    check("mixed associativity accepts explicit left grouping", (1 leftJoin 2) ** 3, 123)
+    check("mixed associativity accepts explicit right grouping", 1 leftJoin (2 ** 3), 33)
+    check("precedence endpoints remain usable", 1 loose 2 + 3 tight 4, 46)
+    check("maximum precedence supports a right chain", 1 tight 2 tight 3, 33)
+    check("custom operators remain prefix calls", %%(2, 3), 23)
+    check("identifier keywords remain prefix calls", without(8, 3), 5)
+    check("custom punctuation passes as a callback", invoke(%%, 2, 3), 23)
+    check("identifier keywords pass as callbacks", invoke(without, 8, 3), 5)
+    check("binary calls apply local callable inputs", invokeInfix(%%, 2, 3), 23)
+    check("bindword accepts declared punctuation", invoke(bindword(**), 2, 3), 23)
+    check("do bodies use their lexical syntax", apply(4) do value { value without 1 }, 3)
+    check("custom infix guards can select a known value", mode(fast), "fast")
+    check("false custom infix guards keep the default", mode(slow), "slow")
+    check("right grouping preserves producer order", next() ** next() ** next(), 33)
+    check("each operand producer executes once", next(), 4)
+    check("directive text in strings and grounds stays data", groundText(), "@defineBinaryKeyword(+, 99)")
+    check("standard precedence is unchanged", 2 + 3 * 4, 14)
+    check("standard subtraction still groups left", 9 - 3 - 1, 5)
+    check("standard boolean precedence is unchanged", true || false && false, true)
+    check("comparison and equality keep their level", 1 < 2 == true, true)
+}

@@ -1,0 +1,2 @@
+using providers.*
+main() = 0

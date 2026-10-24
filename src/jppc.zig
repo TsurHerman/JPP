@@ -10,8 +10,9 @@
 //   export a, b, +
 //   name(params) [:: retty] = expr
 //   expr: literals, idents, calls, { blocks with immutable name = expr binds }, zig{ raw ground },
-//         infix || && == + - * / (that precedence, loosest first) — every
-//         operator is an ordinary overridable word, not a builtin
+//         @defineBinaryKeyword(name, precedence[, left|right|none]) declares
+//         infix spelling for ordinary words; exported syntax follows using.
+//         src/syntax.jpp supplies the standard syntax, not implementations.
 //   params: x (bare) | x::typename (exact) | x::T where T (type var)
 //         | x<:Pred (predicate qual; sugar for x::T + gate, T fresh —
 //           `::` takes a TYPE, `<:` takes a PREDICATE, never swapped)
@@ -28,11 +29,15 @@ const std = @import("std");
 
 // ---------------------------------------------------------------- tokens
 
-const TokKind = enum { ident, int, float, str, lparen, rparen, lbrace, rbrace, comma, dcolon, subtype, eq, eqeq, semi, nl, ground, kw_using, kw_export, kw_where, kw_do, kw_bindword, op, dot, ellipsis, eof };
+const TokKind = enum { ident, int, float, str, lparen, rparen, lbrace, rbrace, comma, dcolon, subtype, eq, eqeq, semi, nl, ground, kw_using, kw_export, kw_where, kw_do, kw_bindword, directive, op, dot, ellipsis, eof };
 
 const Tok = struct { kind: TokKind, text: []const u8, pos: usize };
 
 const LexError = error{ UnterminatedGround, BadChar };
+
+fn operatorChar(c: u8) bool {
+    return std.mem.indexOfScalar(u8, "!$%&*+-/<=>?^|~", c) != null;
+}
 
 fn lex(src: []const u8, toks: []Tok) LexError![]Tok {
     var n: usize = 0;
@@ -124,6 +129,19 @@ fn lex(src: []const u8, toks: []Tok) LexError![]Tok {
             continue;
         }
         const start = i;
+        // Punctuation words use maximal runs; delimiters, member access and
+        // annotations remain structural. Lexing never needs imported syntax.
+        if (operatorChar(c) and !(c == '<' and i + 1 < src.len and src[i + 1] == ':')) {
+            i += 1;
+            while (i < src.len and operatorChar(src[i])) {
+                if (src[i] == '<' and i + 1 < src.len and src[i + 1] == ':') break;
+                i += 1;
+            }
+            const word = src[start..i];
+            toks[n] = .{ .kind = if (std.mem.eql(u8, word, "=")) .eq else if (std.mem.eql(u8, word, "==")) .eqeq else .op, .text = word, .pos = start };
+            n += 1;
+            continue;
+        }
         switch (c) {
             '(' => toks[n] = .{ .kind = .lparen, .text = "(", .pos = start },
             ')' => toks[n] = .{ .kind = .rparen, .text = ")", .pos = start },
@@ -131,21 +149,12 @@ fn lex(src: []const u8, toks: []Tok) LexError![]Tok {
             '}' => toks[n] = .{ .kind = .rbrace, .text = "}", .pos = start },
             ',' => toks[n] = .{ .kind = .comma, .text = ",", .pos = start },
             ';' => toks[n] = .{ .kind = .semi, .text = ";", .pos = start },
-            '=' => {
-                if (i + 1 < src.len and src[i + 1] == '=') {
-                    toks[n] = .{ .kind = .eqeq, .text = "==", .pos = start };
-                    i += 1;
-                } else {
-                    toks[n] = .{ .kind = .eq, .text = "=", .pos = start };
-                }
-            },
-            '+', '-', '*', '/', '>' => toks[n] = .{ .kind = .op, .text = src[i .. i + 1], .pos = start },
-            // only the doubled forms: a lone `&`/`|` has no meaning yet
-            '&', '|' => {
-                if (i + 1 < src.len and src[i + 1] == c) {
-                    toks[n] = .{ .kind = .op, .text = src[i .. i + 2], .pos = start };
-                    i += 1;
-                } else return error.BadChar;
+            '@' => {
+                i += 1;
+                while (i < src.len and (std.ascii.isAlphanumeric(src[i]) or src[i] == '_')) i += 1;
+                toks[n] = .{ .kind = .directive, .text = src[start..i], .pos = start };
+                n += 1;
+                continue;
             },
             '.' => {
                 if (i + 2 < src.len and src[i + 1] == '.' and src[i + 2] == '.') {
@@ -220,12 +229,65 @@ const Def = struct {
 
 const SourceIR = struct { file: []const u8 = "", line: usize = 0, column: usize = 0, offset: usize = 0 };
 
+const Associativity = enum { left, right, none };
+const BinaryKeyword = struct {
+    name: []const u8,
+    precedence: u8,
+    associativity: Associativity,
+    source: SourceIR,
+};
+
+fn findBinary(keywords: []const BinaryKeyword, name: []const u8) ?BinaryKeyword {
+    for (keywords) |keyword| if (std.mem.eql(u8, keyword.name, name)) return keyword;
+    return null;
+}
+
+fn appendBinary(a: std.mem.Allocator, keywords: *std.ArrayList(BinaryKeyword), keyword: BinaryKeyword) !bool {
+    if (findBinary(keywords.items, keyword.name)) |prior| {
+        if (prior.precedence != keyword.precedence or prior.associativity != keyword.associativity) {
+            std.debug.print("jppc: conflicting binary keyword '{s}': {s}:{d}:{d} declares {d}, {s}; {s}:{d}:{d} declares {d}, {s}\n", .{
+                keyword.name,        prior.source.file,   prior.source.line,     prior.source.column, prior.precedence,                @tagName(prior.associativity),
+                keyword.source.file, keyword.source.line, keyword.source.column, keyword.precedence,  @tagName(keyword.associativity),
+            });
+            return error.BinaryKeywordConflict;
+        }
+        return false;
+    }
+    try keywords.append(a, keyword);
+    return true;
+}
+
+// Virtual folders can contain incompatible syntax without anybody importing
+// that aggregate. Retain each distinct rule until an actual file consumes it.
+fn appendBinaryInterface(a: std.mem.Allocator, keywords: *std.ArrayList(BinaryKeyword), keyword: BinaryKeyword) !bool {
+    for (keywords.items) |prior| {
+        if (std.mem.eql(u8, prior.name, keyword.name) and prior.precedence == keyword.precedence and prior.associativity == keyword.associativity)
+            return false;
+    }
+    try keywords.append(a, keyword);
+    return true;
+}
+
+fn validBinaryName(name: []const u8) bool {
+    if (name.len == 0 or std.mem.eql(u8, name, "=")) return false;
+    for ([_][]const u8{ "using", "export", "where", "do", "bindword", "zig", "true", "false", "_" }) |reserved| {
+        if (std.mem.eql(u8, name, reserved)) return false;
+    }
+    if (std.ascii.isAlphabetic(name[0]) or name[0] == '_') {
+        for (name[1..]) |c| if (!std.ascii.isAlphanumeric(c) and c != '_') return false;
+    } else {
+        for (name) |c| if (!operatorChar(c)) return false;
+    }
+    return true;
+}
+
 const Mod = struct {
     name: []const u8,
     usings: [][]const u8,
     exports: [][]const u8,
     defs: []Def,
     bindings: []Binding,
+    binary_keywords: []const BinaryKeyword = &.{},
 };
 
 const Binding = struct { name: []const u8, value: ?*Node, ground: ?[:0]const u8 };
@@ -238,6 +300,7 @@ const Parser = struct {
     a: std.mem.Allocator,
     source: []const u8 = "",
     path: []const u8 = "",
+    binary_keywords: []const BinaryKeyword = &.{},
 
     fn location(p: *Parser, offset: usize) SourceIR {
         var line: usize = 1;
@@ -277,6 +340,105 @@ const Parser = struct {
         return out;
     }
 
+    fn parseUsing(p: *Parser) ![]const u8 {
+        _ = try p.expect(.kw_using);
+        var path = (try p.expect(.ident)).text;
+        while (p.peek().kind == .dot) {
+            _ = p.next();
+            const seg = p.next();
+            const wildcard = seg.kind == .op and std.mem.eql(u8, seg.text, "*");
+            if (seg.kind != .ident and !wildcard) return error.Parse;
+            path = try std.fmt.allocPrint(p.a, "{s}.{s}", .{ path, seg.text });
+            if (wildcard) break;
+        }
+        return path;
+    }
+
+    fn parseExports(p: *Parser, exports: *std.ArrayList([]const u8)) !void {
+        _ = try p.expect(.kw_export);
+        while (true) {
+            const t = p.next();
+            if (t.kind != .ident and t.kind != .op and t.kind != .subtype and t.kind != .eqeq) return error.Parse;
+            try exports.append(p.a, t.text);
+            if (p.peek().kind != .comma) break;
+            _ = p.next();
+        }
+    }
+
+    fn parseBinaryDeclaration(p: *Parser) !BinaryKeyword {
+        const directive = try p.expect(.directive);
+        if (!std.mem.eql(u8, directive.text, "@defineBinaryKeyword"))
+            return bindingError(error.UnknownSyntaxDirective, directive.text);
+        _ = try p.expect(.lparen);
+        p.skipNlOnlyNewlinesBeforeBody();
+        const name = p.next();
+        if ((name.kind != .ident and name.kind != .op and name.kind != .eqeq and name.kind != .str) or !validBinaryName(name.text))
+            return bindingError(error.InvalidBinaryKeyword, name.text);
+        _ = try p.expect(.comma);
+        p.skipNlOnlyNewlinesBeforeBody();
+        const prec = p.next();
+        if (prec.kind != .int) return bindingError(error.BinaryKeywordPrecedence, "expected an integer from 0 through 255");
+        const precedence = std.fmt.parseInt(u8, prec.text, 10) catch
+            return bindingError(error.BinaryKeywordPrecedence, "expected an integer from 0 through 255");
+        p.skipNlOnlyNewlinesBeforeBody();
+        var associativity: Associativity = .left;
+        if (p.peek().kind == .comma) {
+            _ = p.next();
+            p.skipNlOnlyNewlinesBeforeBody();
+            const assoc = p.next();
+            associativity = (if (assoc.kind == .ident) std.meta.stringToEnum(Associativity, assoc.text) else null) orelse
+                return bindingError(error.BinaryKeywordAssociativity, "expected left, right, or none");
+        }
+        p.skipNlOnlyNewlinesBeforeBody();
+        _ = try p.expect(.rparen);
+        if (p.peek().kind != .nl and p.peek().kind != .semi and p.peek().kind != .eof)
+            return bindingError(error.Parse, "binary declaration must end at a newline or semicolon");
+        return .{ .name = name.text, .precedence = precedence, .associativity = associativity, .source = p.location(directive.pos) };
+    }
+
+    // Scan interfaces before parsing expressions. Grounds and strings are opaque
+    // tokens; nesting keeps bodies out of the module interface. No calls run.
+    fn parseInterface(p: *Parser, name: []const u8) !Mod {
+        var usings: std.ArrayList([]const u8) = .empty;
+        var exports: std.ArrayList([]const u8) = .empty;
+        var keywords: std.ArrayList(BinaryKeyword) = .empty;
+        var depth: usize = 0;
+        var header = true;
+        while (p.peek().kind != .eof) {
+            switch (p.peek().kind) {
+                .directive => {
+                    if (depth != 0 or !header)
+                        return bindingError(error.BinaryKeywordDeclarationScope, "declare binary keywords in the module header, before methods or constants");
+                    _ = try appendBinary(p.a, &keywords, try p.parseBinaryDeclaration());
+                },
+                .kw_using => if (depth == 0) {
+                    try usings.append(p.a, try p.parseUsing());
+                } else {
+                    _ = p.next();
+                },
+                .kw_export => if (depth == 0) {
+                    try p.parseExports(&exports);
+                } else {
+                    _ = p.next();
+                },
+                .nl, .semi => {
+                    _ = p.next();
+                },
+                else => {
+                    header = false;
+                    switch (p.next().kind) {
+                        .lparen, .lbrace => depth += 1,
+                        .rparen, .rbrace => if (depth > 0) {
+                            depth -= 1;
+                        },
+                        else => {},
+                    }
+                },
+            }
+        }
+        return .{ .name = name, .usings = usings.items, .exports = exports.items, .defs = &.{}, .bindings = &.{}, .binary_keywords = keywords.items };
+    }
+
     fn parseModule(p: *Parser, name: []const u8) !Mod {
         var usings = try std.ArrayList([]const u8).initCapacity(p.a, 8);
         var exports = try std.ArrayList([]const u8).initCapacity(p.a, 16);
@@ -285,34 +447,10 @@ const Parser = struct {
         p.skipNl();
         while (p.peek().kind != .eof) {
             switch (p.peek().kind) {
-                .kw_using => {
-                    _ = p.next();
-                    // dotted module path: sub-folders are NAMESPACES —
-                    // `using ground.ints` names <root>/ground/ints.jpp;
-                    // paths are absolute from the tree root.
-                    var path = (try p.expect(.ident)).text;
-                    while (p.peek().kind == .dot) {
-                        _ = p.next();
-                        const seg = p.next();
-                        const wildcard = seg.kind == .op and std.mem.eql(u8, seg.text, "*");
-                        if (seg.kind != .ident and !wildcard) return error.Parse;
-                        path = try std.fmt.allocPrint(p.a, "{s}.{s}", .{ path, seg.text });
-                        if (wildcard) break;
-                    }
-                    try usings.append(p.a, path);
-                },
-                .kw_export => {
-                    _ = p.next();
-                    while (true) {
-                        const t = p.next();
-                        if (t.kind != .ident and t.kind != .op and t.kind != .subtype and t.kind != .eqeq) return error.Parse;
-                        try exports.append(p.a, t.text);
-                        if (p.peek().kind == .comma) {
-                            _ = p.next();
-                            continue;
-                        }
-                        break;
-                    }
+                .kw_using => try usings.append(p.a, try p.parseUsing()),
+                .kw_export => try p.parseExports(&exports),
+                .directive => {
+                    _ = try p.parseBinaryDeclaration();
                 },
                 .ident, .op, .subtype, .eqeq => {
                     if (p.peek().kind == .ident and p.toks[p.i + 1].kind == .eq) {
@@ -472,30 +610,38 @@ const Parser = struct {
         while (p.peek().kind == .nl) _ = p.next();
     }
 
-    fn opPrec(text: []const u8) ?u8 {
-        if (std.mem.eql(u8, text, "||")) return 4;
-        if (std.mem.eql(u8, text, "&&")) return 6;
-        if (std.mem.eql(u8, text, "==")) return 8;
-        if (std.mem.eql(u8, text, "<") or std.mem.eql(u8, text, ">")) return 8;
-        if (text.len != 1) return null;
-        return switch (text[0]) {
-            '+', '-' => 10,
-            '*', '/' => 20,
-            else => null,
-        };
+    fn checkAssociativity(previous: ?BinaryKeyword, keyword: BinaryKeyword) !void {
+        if (previous) |prior| {
+            if (prior.precedence == keyword.precedence and
+                (prior.associativity == .none or keyword.associativity == .none or prior.associativity != keyword.associativity))
+            {
+                std.debug.print("jppc: parenthesize binary words '{s}' and '{s}' at precedence {d}\n", .{ prior.name, keyword.name, keyword.precedence });
+                return error.BinaryKeywordNeedsParentheses;
+            }
+        }
     }
 
-    fn parseExpr(p: *Parser, min_prec: u8) anyerror!*Node {
+    fn parseExpr(p: *Parser, min_prec: u16) anyerror!*Node {
+        return p.parseBinaryExpr(min_prec, null);
+    }
+
+    fn parseBinaryExpr(p: *Parser, min_prec: u16, parent: ?BinaryKeyword) anyerror!*Node {
         var lhs = try p.parsePostfix();
-        while (p.peek().kind == .op or p.peek().kind == .eqeq) {
-            const prec = opPrec(p.peek().text) orelse return error.Parse;
-            if (prec < min_prec) break;
-            const op = p.next().text;
-            const rhs = try p.parseExpr(prec + 1);
+        var previous: ?BinaryKeyword = null;
+        while (p.peek().kind == .op or p.peek().kind == .eqeq or p.peek().kind == .ident) {
+            const keyword = findBinary(p.binary_keywords, p.peek().text) orelse
+                return bindingError(error.UndeclaredBinaryKeyword, p.peek().text);
+            if (keyword.precedence < min_prec) break;
+            try checkAssociativity(parent, keyword);
+            try checkAssociativity(previous, keyword);
+            _ = p.next();
+            const next_min: u16 = @as(u16, keyword.precedence) + @intFromBool(keyword.associativity != .right);
+            const rhs = try p.parseBinaryExpr(next_min, keyword);
             const args = try p.a.alloc(Arg, 2);
             args[0] = .{ .value = lhs };
             args[1] = .{ .value = rhs };
-            lhs = try p.node(.{ .call = .{ .callee = op, .args = args } });
+            lhs = try p.node(.{ .call = .{ .callee = keyword.name, .args = args } });
+            previous = keyword;
         }
         return lhs;
     }
@@ -1514,6 +1660,69 @@ fn appendWord(a: std.mem.Allocator, words: *std.ArrayList([]const u8), word: []c
     return true;
 }
 
+fn hasWord(words: []const []const u8, word: []const u8) bool {
+    for (words) |name| if (std.mem.eql(u8, name, word)) return true;
+    return false;
+}
+
+// Syntax is part of an exported word's interface, not its implementation or
+// accumulated call context. Resolve the finite interface before parsing bodies.
+fn moduleBinarySyntax(a: std.mem.Allocator, graph: *const ModuleGraph, modules: []const Mod, facade_view: []const ?usize) ![][]const BinaryKeyword {
+    const source = @embedFile("syntax.jpp");
+    var bootstrap = Parser{
+        .toks = try lex(source, try a.alloc(Tok, source.len + 1)),
+        .a = a,
+        .source = source,
+        .path = "src/syntax.jpp",
+    };
+    const defaults = (try bootstrap.parseInterface("syntax")).binary_keywords;
+    const public = try a.alloc(std.ArrayList(BinaryKeyword), graph.names.len);
+    for (public, 0..) |*keywords, i| {
+        keywords.* = .empty;
+        if (i < modules.len) {
+            for (modules[i].binary_keywords) |keyword| {
+                if (hasWord(modules[i].exports, keyword.name)) _ = try appendBinary(a, keywords, keyword);
+            }
+        }
+    }
+    var changed = true;
+    while (changed) {
+        changed = false;
+        for (public, 0..) |*keywords, i| {
+            for (0..graph.names.len) |j| {
+                if (i == j) continue;
+                const same_unit = graph.leader[i] == graph.leader[j];
+                if (!same_unit and !graph.edges[i][j]) continue;
+                for (public[j].items) |keyword| {
+                    if (!same_unit) {
+                        if (facade_view[j]) |fi| if (!hasWord(modules[fi].exports, keyword.name)) continue;
+                        if (i < modules.len and !hasWord(modules[i].exports, keyword.name)) continue;
+                    }
+                    changed = (try appendBinaryInterface(a, keywords, keyword)) or changed;
+                }
+            }
+        }
+    }
+    const result = try a.alloc([]const BinaryKeyword, modules.len);
+    for (modules, 0..) |module, i| {
+        var keywords: std.ArrayList(BinaryKeyword) = .empty;
+        try keywords.appendSlice(a, defaults);
+        for (module.binary_keywords) |keyword| _ = try appendBinary(a, &keywords, keyword);
+        // A cycle's shared public interface is visible to each member, just as
+        // its exported words are, while private syntax was never seeded above.
+        for (public[i].items) |keyword| _ = try appendBinary(a, &keywords, keyword);
+        for (0..graph.names.len) |j| {
+            if (!graph.edges[i][j]) continue;
+            for (public[j].items) |keyword| {
+                if (facade_view[j]) |fi| if (!hasWord(modules[fi].exports, keyword.name)) continue;
+                _ = try appendBinary(a, &keywords, keyword);
+            }
+        }
+        result[i] = keywords.items;
+    }
+    return result;
+}
+
 fn sortModuleIndices(names: []const []const u8, indices: []usize) void {
     std.mem.sort(usize, indices, names, struct {
         fn lessThan(ns: []const []const u8, left: usize, right: usize) bool {
@@ -1659,19 +1868,22 @@ pub fn main(pinit: std.process.Init) !void {
     std.mem.sort(Found, mods, {}, lessThanName); // deterministic output
 
     const bigbuf = try a.alloc(u8, 1 << 20);
-    const toks_pool = try a.alloc(Tok, 1 << 14);
-
-    // parse everything first — aggregates need the children's exports
+    // Lex first and scan interfaces without interpreting expressions. Imported
+    // syntax must be known before bodies can be parsed, including import cycles.
+    var sources: [256][]const u8 = undefined;
+    var tokenized: [256][]Tok = undefined;
     var parsed: [256]Mod = undefined;
     for (mods, 0..) |f, mi| {
         const src = try cwd.readFileAlloc(io, f.path, a, .unlimited);
-        const toks = lex(src, toks_pool) catch |e| {
+        sources[mi] = src;
+        const toks = lex(src, try a.alloc(Tok, src.len + 1)) catch |e| {
             std.debug.print("jppc: lex error {any} in {s}\n", .{ e, f.path });
             return e;
         };
+        tokenized[mi] = toks;
         var p = Parser{ .toks = toks, .a = a, .source = src, .path = f.path };
-        parsed[mi] = p.parseModule(f.name) catch |e| {
-            std.debug.print("jppc: parse error in {s}\n", .{f.path});
+        parsed[mi] = p.parseInterface(f.name) catch |e| {
+            std.debug.print("jppc: interface error in {s}\n", .{f.path});
             return e;
         };
     }
@@ -1759,6 +1971,15 @@ pub fn main(pinit: std.process.Init) !void {
                 }
             }
         }
+    }
+
+    const binary_syntax = try moduleBinarySyntax(a, graph, parsed[0..mods.len], &facade_view);
+    for (mods, 0..) |f, mi| {
+        var p = Parser{ .toks = tokenized[mi], .a = a, .source = sources[mi], .path = f.path, .binary_keywords = binary_syntax[mi] };
+        parsed[mi] = p.parseModule(f.name) catch |e| {
+            std.debug.print("jppc: parse error in {s}\n", .{f.path});
+            return e;
+        };
     }
 
     for (mods, 0..) |f, mi| {

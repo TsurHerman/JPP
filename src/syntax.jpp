@@ -1,0 +1,11 @@
+# The bootstrap syntax prelude. These declarations supply spelling and grouping
+# only; implementations still require ordinary definitions and explicit imports.
+@defineBinaryKeyword(||, 4)
+@defineBinaryKeyword(&&, 6)
+@defineBinaryKeyword(==, 8)
+@defineBinaryKeyword(<, 8)
+@defineBinaryKeyword(>, 8)
+@defineBinaryKeyword(+, 10)
+@defineBinaryKeyword(-, 10)
+@defineBinaryKeyword(*, 20)
+@defineBinaryKeyword(/, 20)

@@ -1,0 +1,2 @@
+using provider
+main() = 1 %% 2

@@ -1,0 +1,24 @@
+@defineBinaryKeyword(secret, 20, left)
+using Base
+using bridge
+using equivalent
+using cycle.b
+using wild.*
+export <+>
+
+<+>(a::int64, b::int64) = a * 100 + b
+secret(a::int64, b::int64) = a * 100 + b
+invoke(f, a, b) = f(a, b)
+
+main() = {
+    check("exported syntax follows a facade and reexport", 1 <+> 2, 102)
+    check("imported punctuation also works in prefix form", <+>(4, 3), 403)
+    check("imported punctuation remains a callback", invoke(<+>, 4, 3), 403)
+    check("caller methods override exported operators", grouped(1, 2, 3), 204)
+    check("private operator syntax stays in its declaration home", privateGrouping(1, 2, 3), 33)
+    check("private syntax cannot change the caller's grouping", 1 secret 2 secret 3, 10203)
+    check("cycle entry exposes exported binary syntax", 1 ^^ 2 ^^ 3, 33)
+    check("an imported cycle member parses with shared syntax", fromB(), 33)
+    check("the declaring cycle member keeps the same syntax", fromA(), 33)
+    check("wildcard aggregation carries exported syntax", 2 ~> 3, 23)
+}

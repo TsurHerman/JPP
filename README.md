@@ -45,6 +45,7 @@ Status of the major features:
 | predicate gates `where T <: Integer` (sugar for `Integer(T)`); predicates are ordinary words qualed on `::type` | RUNS (where_gate) |
 | predicates DEFINED from predicates (joins/meets), so `where` needs no boolean combinators | RUNS (pred_join) |
 | infix operators are ordinary overridable words: `\|\| && == < > + - * /`, precedence loosest-first with equality/comparisons at one level | RUNS (pred_join, value_equality, callable_values); operators can also be passed as values |
+| `@defineBinaryKeyword` declares word syntax with precedence and associativity; exported syntax follows explicit imports | RUNS (binary word cases); each source file has fixed syntax before its bodies are parsed |
 | explicit Base namespace/facade, recursive folder imports, wildcard siblings, and ordered public import-cycle interfaces | RUNS (base_folder, folder_modules, cycle_imports, cycle_folder, cycle_ambiguity, cycle_facade_ambiguity; facade, privacy and same-module ambiguity negatives) |
 | immutable local bindings name ANF values without repeating calls | RUNS (local_bindings, checkout; binding_* frontend rejection cases) |
 | `do` blocks as callable structs, direct named/operator callbacks, and passing-site dispatch-context capture | RUNS (do_blocks, do_enum, do_types, callable_values, callable_identity; do_* rejection cases) |
@@ -167,6 +168,9 @@ Status of the major features:
   local methods remain that file's own contribution. Re-export traversal reads
   raw authored sets, preserves homes, and handles cyclic declarations finitely.
   A facade can therefore select its package API without wrapper functions.
+  A word's binary syntax declaration follows that same export boundary: importing
+  an exported binary word imports its parsing rule, and re-exporting the word
+  forwards the rule. Private binary syntax remains in its source file (§4).
 - **Ordered context (ratified, supersedes the hard extension-only
   rule).** A context is an ordered list `[caller's chain..., imports in
   order...]`. Resolution: specificity first; on rank ties, earlier
@@ -265,6 +269,59 @@ predicate resolves — the ground matcher is where the comptime-cycle
 risk (§11) concentrates, so it is also where mitigation lives.
 
 ## 4. Annotation grammar (ratified)
+
+**Binary word declarations (RUNS, 2026-10-24).** A top-level directive gives
+an ordinary word an infix spelling:
+
+```jpp
+using Base
+@defineBinaryKeyword(blend, 15)
+@defineBinaryKeyword(=>, 30, right)
+export blend, =>
+
+blend(a, b) = a + b
+=>(a, b) = (a, b)
+```
+
+`@defineBinaryKeyword(symbol, precedence[, associativity])` accepts an
+identifier or a punctuation word, optionally double-quoted. Precedence is an
+integer from 0 through 255; higher values bind more tightly. Associativity is
+`left` (the default), `right`, or `none`. Thus `a blend b blend c` means
+`blend(blend(a, b), c)`, and `a => b => c` means `=>(a, =>(b, c))`.
+An unparenthesized chain containing `none`, or both left- and right-associative
+words at one precedence level, is rejected. Parentheses select the intended
+grouping explicitly. Lowering preserves ordinary eager call evaluation in
+written order; associativity changes grouping, not evaluation direction.
+
+The directive is a built-in syntax declaration, not a general macro facility.
+It supplies no word declaration, methods or implicit export. Put directives in the
+file's header before its first method or module constant; `using` and `export`
+may interleave with them. The module graph collects headers, resolves visible
+syntax through ordinary imports, then parses each file with its fixed table.
+An exported word carries its binary syntax through `using`, re-exports,
+facades, folder aggregation and public import cycles. A private declaration
+stays local. Identical visible declarations coalesce; conflicting precedence
+or associativity is an error, including conflicts with standard syntax. Import
+order does not choose between conflicting parsing rules. Caller context can
+change the method selected by a resulting call, but cannot reparse a library
+body or introduce binary syntax into that library.
+
+The standard operators are declared through the same directive in
+[`src/syntax.jpp`](src/syntax.jpp), a syntax-only bootstrap shared by every
+file: `||` at 4, `&&` at 6, `==`, `<`, `>` at 8, `+`, `-` at 10, and `*`, `/`
+at 20, all left-associative. This preserves their existing spelling even in
+files that declare a required operator without importing an implementation.
+The bootstrap supplies no word declarations, methods or exports. Calls still
+require a local definition, explicit import or export-only requirement, with
+implementations selected through ordinary dispatch.
+
+Punctuation words use ASCII `! $ % & * + - / < = > ? ^ | ~`; the single `=`
+and language keywords are reserved. Punctuation is tokenized in maximal runs;
+separate adjacent words with whitespace, as in `a + *(b, c)` or `x = +(a, b)`.
+Dots, annotations (`::`, `<:`), splats,
+brackets and other structural punctuation remain parser syntax. This increment
+does not define member access, assignment/definition staging, short-circuit
+evaluation or general macros. Postfix indexing remains separate work.
 
 **The complete shape of a method definition:**
 
@@ -893,10 +950,12 @@ The whole surface reduces to one mechanism:
   Futamura route — a Zig comptime interpreter specialized on a
   comptime-known Expr tree IS compiled code (CTRE precedent). The
   uniform layer is what keeps all three possible.
-- **Parser bootstrap:** JuliaSyntax.jl parses essentially all of jpp
-  after (a) pre-extracting ground blocks, (b) rewriting
-  `:braces`/`:bracescat` -> `:block` — usable to cross-check our parser
-  and generate a test corpus before it exists.
+  The implemented `@defineBinaryKeyword` directive only configures lexical
+  binary-word syntax (§4); arbitrary macro definitions and execution remain OPEN.
+- **Parser bootstrap (proposed):** JuliaSyntax.jl could supply a reference
+  corpus for shared Julia-like syntax after pre-extracting ground blocks and
+  rewriting `:braces`/`:bracescat` to `:block`. Authored binary-word syntax now
+  runs in jppc's own parser; compatibility with JuliaSyntax is not established.
 - **Bodies normalize to A-normal form.** The nested expression tree is a
   parse artifact. The normalizer flattens every body into a linear op
   vector — each op is `id = op(operand refs...)`, operands are only
@@ -1453,7 +1512,7 @@ print/algebra demo):
   and delegation; `zig build test` also runs the language cases.
 - `src/jppc.zig` — the transpiler: lexer (ground capture with
   string-skipping), parser (defs, params, predicate gates, infix
-  precedence, blocks), normalizer (ANF), emitter (five-fact data literals + ground fn
+  precedence from visible binary-word declarations, blocks), normalizer (ANF), emitter (five-fact data literals + ground fn
   structs with return inference against runtime parameters), driver
   (defaults: tests/dispatch -> gen/, machinery copied alongside,
   harness generated). Source trees are discovered recursively; folder
@@ -1462,6 +1521,8 @@ print/algebra demo):
   the same byte escaping, preserving `Base`/`base` and `a.b`/`a_b` identities
   on case-insensitive filesystems and avoiding driver/runtime collisions
   (`module_encoding`).
+  Header discovery resolves exported syntax before body parsing; the shared
+  `src/syntax.jpp` bootstrap declares the standard operators without methods.
 - `tests/` — executable language cases replacing the original demo.
   `caller_context` exercises generic arithmetic supplied by the caller;
   `override` and `depth_override` exercise overrides reaching into
