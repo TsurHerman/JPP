@@ -202,6 +202,19 @@ passing a managed handle as a scoped lease; `managed_scoped_escape` and
 The contract uses single-thread reference counts and shared mutation, with native
 adapters responsible for raw resources and explicit transfer results.
 
+`memory_owned` exercises `Base.Memory` with managed, record and closure elements:
+replacement, self-replacement, surviving reads/views, shared mutation and failed
+construction. `memory_failures` forces payload and ownership-header allocation
+failures, checks reverse prefix cleanup, and tests empty and large runtime-sized
+buffers. `memory_sums` distinguishes error-valued elements from constructor
+failure and reconstructs dispatched sum branches during replacement. Debug
+allocators and finalizer counts verify storage and owned contents are released.
+`memory_initializer_type`, `memory_initializer_anyerror`, `memory_initializer_error`,
+`memory_write_type` and `memory_scoped_escape` reject invalid callback results,
+unsupported open failures, element conversion and escaped scoped dependencies.
+The library uses explicit typed construction and a bounded-stack initializer;
+array syntax, multidimensional shape and general iteration are separate layers.
+
 ## Promise catalog and coverage
 
 | # | Promise (README ref) | Covered today | Boundary tests to write |
@@ -239,6 +252,7 @@ adapters responsible for raw resources and explicit transfer results.
 | 31 | Numerical algorithms compose through source callbacks with explicit storage adapters | `fixed_array`, `linear_algebra`, `quantum`, `runtime_inner`, `runtime_matvec`, `owned_matvec`; shape/scalar rejection cases | efficient source iteration/type construction and tensor fusion |
 | 32 | Scoped resources clean up once and reject current-region borrowed results | `scoped_resource`; `scoped_*` rejection cases; native scope tests | arbitrary native escapes, dynamic affine permissions, panic/cancellation semantics |
 | 33 | Source values automatically retain managed contents and release on ordinary exit (§6) | `managed_values`, `managed_main_result`, `managed_multi_main_result`, `owned_matvec`; `managed_*` rejection cases; native ownership tests | cycles, threads, last-use elision, unique ownership and exclusive mutation |
+| 34 | Typed buffers own stored elements, shared views and partial-construction cleanup (§6) | `memory_owned`, `memory_failures`, `memory_sums`; `memory_*` rejection cases | array syntax/layout, resizing, exclusive access and general iteration |
 
 `variant_static` preserves known results from static union arms through helpers,
 named calls and rest forwarding. A returned known tag needs only its selected

@@ -1,0 +1,4 @@
+using Base.Memory
+
+Failure = zig{ error{Stopped} }
+main() = buffer(int64, 1) do index::int64 { Failure.Stopped }

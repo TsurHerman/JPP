@@ -98,6 +98,24 @@ shared mutation, output reuse, failures and final cleanup. Source recursion is
 bounded test infrastructure, with no constant-stack claim.
 [Managed values](tests/managed_values/test.md) isolate the ownership contract.
 
+The reusable storage layer is now `Base.Memory`:
+
+```jpp
+using Base
+using Base.Memory
+squares(count::int64) = buffer(int64, count) do i { i * i }
+```
+
+This example constructs typed, initialized storage with finite error
+results. `read`, `write` and `view` operate on successful buffers. The
+[owned storage case](tests/memory_owned/test.md) checks replacement and returned
+views with managed elements; [failure tests](tests/memory_failures/test.md) force
+partial initialization and allocator errors. Run these by replacing
+`runtime_inner` with `memory_owned` or `memory_failures` in the commands above.
+The [storage contract](design/memory.md) describes allocator selection, exact
+element types and cleanup. Bracket syntax and multidimensional arrays remain
+separate work.
+
 The earlier [scoped matvec](tests/runtime_matvec/test.md) remains a regression for
 strided views, temporary outputs and caller-selected pooling. Its
 `Base.Scope.withResource` boundary releases once and rejects results retaining
@@ -171,7 +189,7 @@ pack syntax, and module paths; they do not reach Zig compilation.
 | `src/jppc.zig` | the transpiler: lexer -> parser -> ANF -> data-literal printer -> module graph -> driver; parsing/normalization stay file-local, dispatch stays in jpp.zig |
 | `src/ast.zig` | the ratified three-layer AST model (Expr/Method/FlatBody); jppc does not consume it yet — acknowledged debt |
 | `tests/` | the language cases: each folder a tree; programs are root modules that define `main` (see `tests/README.md`) |
-| `Base/` | the jpp library namespace — foundation plus explicit Scope, Reflection, FixedArray, Complex and LinearAlgebra modules; source modules can shadow matching bundled paths. Explicit `using Base.Zig` exposes native namespaces/types/constants; native calls still use `zig{}`. |
+| `Base/` | the jpp library namespace — foundation plus explicit Memory, Scope, Reflection, FixedArray, Complex and LinearAlgebra modules; source modules can shadow matching bundled paths. Explicit `using Base.Zig` exposes native namespaces/types/constants; native calls still use `zig{}`. |
 | `design/` | rewritten design notebook: modules, packs, contracts, type families, numerics, binary artifacts and implementation sequence |
 | `editors/vscode/` | JPP TextMate grammar, VS Code/Cursor extension, and local HTML renderer; optional Node tooling |
 | `tests/README.md` | the promise catalog and suite conventions (machinery tests live inline in `src/jpp.zig`) |

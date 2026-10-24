@@ -1,0 +1,187 @@
+# Typed, initialized storage. Views share one managed allocation; raw slices
+# stay inside this native adapter. Indexing is zero-based and checked.
+export Buffer, Allocator, MemoryError, defaultAllocator
+export buffer, view, read, write, length, elementType
+
+Allocator = zig{ std.mem.Allocator }
+MemoryError = zig{ error{ OutOfMemory, InvalidSize, InvalidRange } }
+
+Native = zig{ struct {
+    fn dropElements(values: anytype) void {
+        var remaining: usize = values.len;
+        while (remaining != 0) {
+            remaining -= 1;
+            jpp.release(values[remaining]);
+        }
+    }
+
+    pub fn Storage(comptime T: type) type {
+        return struct {
+            allocator: std.mem.Allocator,
+            data: []T,
+
+            fn destroy(storage: @This()) void {
+                dropElements(storage.data);
+                storage.allocator.free(storage.data);
+            }
+        };
+    }
+
+    pub fn View(comptime T: type) type {
+        return struct {
+            pub const Element = T;
+            owner: jpp.Managed(Storage(T)),
+            offset: usize,
+            count: usize,
+        };
+    }
+
+    pub fn isView(comptime T: type) bool {
+        if (@typeInfo(T) != .@"struct" or !@hasDecl(T, "Element")) return false;
+        if (@TypeOf(T.Element) != type) return false;
+        return T == View(T.Element);
+    }
+
+    fn Element(comptime B: type) type {
+        if (!isView(B)) @compileError("Memory requires a buffer");
+        return B.Element;
+    }
+
+    fn Initialization(comptime F: type, comptime T: type) type {
+        switch (@typeInfo(T)) {
+            .type, .comptime_int, .comptime_float, .enum_literal, .@"fn", .@"opaque", .noreturn =>
+                @compileError("Memory.buffer requires a runtime element type"),
+            else => {},
+        }
+        const R = jpp.ApplyRet(F, std.meta.Tuple(&.{i64}));
+        const fallible = R != T;
+        const Errors = if (!fallible) error{} else blk: {
+            if (@typeInfo(R) != .error_union or @typeInfo(R).error_union.payload != T)
+                @compileError("Memory.buffer initializer must return its element type or a finite error union containing it");
+            const E = @typeInfo(R).error_union.error_set;
+            if (@typeInfo(E).error_set == null)
+                @compileError("Memory.buffer initializer requires a finite error set");
+            break :blk E;
+        };
+        return struct {
+            const may_fail = fallible;
+            const Result = (error{ OutOfMemory, InvalidSize } || Errors)!View(T);
+        };
+    }
+
+    pub fn initialize(f: anytype, comptime T: type, count: i64, allocator: std.mem.Allocator) Initialization(@TypeOf(f), T).Result {
+        const Init = Initialization(@TypeOf(f), T);
+        if (count < 0) return error.InvalidSize;
+        const size = std.math.cast(usize, count) orelse return error.InvalidSize;
+        if (@sizeOf(T) != 0 and size > std.math.maxInt(usize) / @sizeOf(T)) return error.InvalidSize;
+        const data = try allocator.alloc(T, size);
+        var initialized: usize = 0;
+        errdefer {
+            dropElements(data[0..initialized]);
+            allocator.free(data);
+        }
+        while (initialized < size) : (initialized += 1) {
+            const index: i64 = @intCast(initialized);
+            data[initialized] = if (comptime Init.may_fail)
+                try jpp.apply(f, .{index})
+            else
+                jpp.apply(f, .{index});
+        }
+        const owner = try jpp.createManaged(allocator, Storage(T){ .allocator = allocator, .data = data }, Storage(T).destroy);
+        return .{ .owner = owner, .offset = 0, .count = size };
+    }
+
+    fn sliceOf(b: anytype) []Element(@TypeOf(b)) {
+        const storage = jpp.managedValue(b.owner);
+        if (b.offset > storage.data.len or b.count > storage.data.len - b.offset)
+            @panic("Memory buffer view is out of bounds");
+        return storage.data[b.offset..][0..b.count];
+    }
+
+    pub fn subview(b: anytype, start: i64, count: i64) error{InvalidRange}!@TypeOf(b) {
+        const values = sliceOf(b);
+        if (start < 0 or count < 0) return error.InvalidRange;
+        const begin = std.math.cast(usize, start) orelse return error.InvalidRange;
+        const size = std.math.cast(usize, count) orelse return error.InvalidRange;
+        if (begin > values.len or size > values.len - begin) return error.InvalidRange;
+        return .{ .owner = b.owner, .offset = b.offset + begin, .count = size };
+    }
+
+    fn indexOf(index: i64, count: usize) usize {
+        if (index < 0) @panic("Memory buffer index out of bounds");
+        const result = std.math.cast(usize, index) orelse @panic("Memory buffer index out of bounds");
+        if (result >= count) @panic("Memory buffer index out of bounds");
+        return result;
+    }
+
+    pub fn readAt(b: anytype, index: i64) Element(@TypeOf(b)) {
+        const values = sliceOf(b);
+        return values[indexOf(index, values.len)];
+    }
+
+    fn errorSubset(comptime Narrow: type, comptime Wide: type) bool {
+        const narrow = @typeInfo(Narrow).error_set orelse return false;
+        const wide = @typeInfo(Wide).error_set orelse return false;
+        for (narrow) |item| {
+            var found = false;
+            for (wide) |candidate| {
+                if (std.mem.eql(u8, item.name, candidate.name)) {
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) return false;
+        }
+        return true;
+    }
+
+    // Reassemble only exact element types and their authenticated dispatch
+    // branches. This is sum injection, never a numeric conversion.
+    fn stored(comptime T: type, value: anytype) T {
+        const V = @TypeOf(value);
+        if (comptime V == T) return value;
+        if (comptime jpp.isVariantOf(V, T))
+            return @unionInit(T, @tagName(V.Tag), value.payload);
+        if (comptime @typeInfo(T) == .error_union) {
+            const info = @typeInfo(T).error_union;
+            if (comptime V == info.payload) return @as(T, value);
+            if (comptime @typeInfo(V) == .error_set and errorSubset(V, info.error_set)) return value;
+            if (comptime @typeInfo(V) == .error_union) {
+                if (comptime !errorSubset(@typeInfo(V).error_union.error_set, info.error_set))
+                    @compileError("Memory.write requires the buffer element type");
+                if (value) |payload| return @as(T, stored(info.payload, payload)) else |err| return err;
+            }
+            return @as(T, stored(info.payload, value));
+        }
+        if (comptime @typeInfo(T) == .error_set and @typeInfo(V) == .error_set and errorSubset(V, T)) return value;
+        @compileError("Memory.write requires the buffer element type");
+    }
+
+    pub fn replace(b: anytype, index: i64, value: anytype) void {
+        const T = Element(@TypeOf(b));
+        const values = sliceOf(b);
+        const position = indexOf(index, values.len);
+        const next = jpp.retain(stored(T, value));
+        const previous = values[position];
+        values[position] = next;
+        jpp.release(previous);
+    }
+
+    pub fn countOf(b: anytype) i64 {
+        return @intCast(sliceOf(b).len);
+    }
+} }
+
+Buffer(T::type)::bool = zig{ jpp.requireType(STATIC, "Native").isView(T) }
+defaultAllocator()::Allocator = zig{ std.heap.page_allocator }
+
+buffer(f, T::type, count::int64) = buffer(f, T, count, defaultAllocator())
+buffer(f, T::type, count::int64, allocator::Allocator) = zig{
+    jpp.owned(jpp.requireType(STATIC, "Native").initialize(f, T, count, allocator))
+}
+
+view(b<:Buffer, start::int64, count::int64) = zig{ jpp.requireType(STATIC, "Native").subview(b, start, count) }
+read(b<:Buffer, index::int64) = zig{ jpp.requireType(STATIC, "Native").readAt(b, index) }
+write(b<:Buffer, index::int64, value)::nothing = zig{ jpp.requireType(STATIC, "Native").replace(b, index, value) }
+length(b<:Buffer)::int64 = zig{ jpp.requireType(STATIC, "Native").countOf(b) }
+elementType(b<:Buffer)::type = zig{ @TypeOf(b).Element }

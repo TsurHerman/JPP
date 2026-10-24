@@ -1,0 +1,105 @@
+using Base
+using Base.Memory
+using fixture
+
+status(value<:Buffer) = 0
+status(Failure.OutOfMemory) = 1
+status(Failure.InvalidSize) = 2
+status(Failure.Stopped) = 3
+
+initialize(index::int64) = {
+    mark(index)
+    make(index)
+}
+partial(index::int64) = {
+    mark(index)
+    stopAt(index == 2, index)
+}
+stopAt(true, index::int64) = Failure.Stopped
+stopAt(false, index::int64) = make(index)
+
+payloadFailure() = {
+    prepare(0)
+    result = buffer(initialize, Handle, 3, failingAllocator())
+    check("payload allocation failure is returned", status(result), 1)
+    check("payload failure invokes no initializer", calls(), 0)
+    check("payload failure creates no elements", created(), 0)
+    check("payload failure allocates no storage", allocations(), 0)
+    check("payload allocator injected the failure", failed(), true)
+    check("payload failure leaks no bytes", balanced(), true)
+}
+headerFailure() = {
+    prepare(1)
+    result = buffer(initialize, Handle, 3, failingAllocator())
+    check("managed header allocation failure is returned", status(result), 1)
+    check("header allocation follows all initializers", calls(), 3)
+    check("initializers run once in increasing index order", trace(), 123)
+    check("header failure created all three elements", created(), 3)
+    check("header failure releases every initialized element", freed(), 3)
+    check("header failure destroys elements in reverse order", releaseTrace(), 321)
+    check("header failure frees the payload allocation", deallocations(), 1)
+    check("header allocator injected the failure", failed(), true)
+    check("header failure leaks no bytes", balanced(), true)
+}
+initializerFailure() = {
+    prepare(0 - 1)
+    result = buffer(partial, Handle, 5, failingAllocator())
+    check("finite initializer error is returned", status(result), 3)
+    check("initialization stops at the first error", calls(), 3)
+    check("partial initialization is sequential", trace(), 123)
+    check("only successful prefix elements are created", created(), 2)
+    check("initializer failure releases successful prefix", freed(), 2)
+    check("failed prefix is destroyed in reverse order", releaseTrace(), 21)
+    check("initializer failure does not allocate a header", allocations(), 1)
+    check("initializer failure frees its raw payload", deallocations(), 1)
+    check("initializer error is not allocation failure", failed(), false)
+    check("partial initialization leaks no bytes", balanced(), true)
+}
+invalidSize() = {
+    prepare(0)
+    result = buffer(initialize, Handle, 0 - 1, failingAllocator())
+    check("negative size is rejected", status(result), 2)
+    check("invalid size invokes no initializer", calls(), 0)
+    check("invalid size is rejected before allocation", failed(), false)
+    check("invalid size allocates nothing", allocations(), 0)
+}
+counted(index::int64) = {
+    mark(index)
+    index
+}
+inspectEmpty(value<:Buffer) = check("empty buffer has zero length", length(value), 0)
+inspectEmpty(failure::Failure) = check("empty buffer construction succeeds", status(failure), 0)
+emptyBuffer() = {
+    result = buffer(counted, int64, 0, failingAllocator())
+    inspectEmpty(result)
+    check("empty buffer invokes no initializer", calls(), 0)
+}
+inspectLarge(value<:Buffer) = {
+    check("runtime buffer has requested size", length(value), 10000)
+    check("first initialized element is readable", read(value, 0), 0)
+    check("last initialized element is readable", read(value, 9999), 9999)
+    check("matching native fields and metadata cannot forge a buffer", Buffer(lookalikeType(typeOf(value))), false)
+}
+inspectLarge(failure::Failure) = check("large buffer construction succeeds", status(failure), 0)
+largeBuffer(count::int64) = {
+    result = buffer(counted, int64, count, failingAllocator())
+    inspectLarge(result)
+    check("large runtime initialization invokes every callback once", calls(), count)
+}
+
+main() = {
+    payloadFailure()
+    headerFailure()
+    initializerFailure()
+    invalidSize()
+    prepare(0 - 1)
+    emptyBuffer()
+    check("empty owner is freed after its source scope", balanced(), true)
+    prepare(0 - 1)
+    largeBuffer(10000)
+    check("large owner releases payload and header", allocations(), deallocations())
+    check("large buffer leaks no bytes", balanced(), true)
+    fake = (; length = 1, offset = 0, elementType = int64)
+    check("structural lookalike is not an authentic buffer", Buffer(typeOf(fake)), false)
+    check("all payloads and managed element headers are released", finish(), true)
+}

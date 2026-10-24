@@ -1,0 +1,6 @@
+using Base.Any
+using Base.Memory
+
+overwrite(value<:Buffer) = write(value, 0, 1.5)
+overwrite(failure<:Any)::nothing = zig{ {} }
+main() = overwrite(buffer(int64, 1) do index::int64 { index })

@@ -150,6 +150,17 @@ a feature; preserve the ratified semantics unless the task changes them.
   exclusive access and arbitrary native alias safety remain outside this contract.
   See design/managed_values.md; tests/owned_matvec keeps array/view algorithms in
   source and uses native leaves for allocation and checked memory access.
+- Base.Memory owns dynamic buffer elements as well as their allocation. Its
+  initialized prefix is private until construction succeeds; failure drops that
+  prefix in reverse order, including control-block allocation failure. Writes
+  retain new contents before releasing old contents. Exact initializer result T
+  is data; otherwise finite E!T is the explicit fallible-construction protocol.
+  Reassemble only compatible dispatched sum branches on replacement, without
+  implicit scalar conversion. Views share the full backing and validate ranges;
+  native read/write validate metadata and bounds. Keep allocation-time allocator
+  identity, authenticate buffer types, preserve scoped escape checks through
+  stored elements, and leave test counters/failure injection in tests. Generic
+  initialized storage is a library adapter, not a compiler array representation.
 - Local `name = expression` bindings are immutable aliases of ANF values.
   Preserve evaluation once and in source order, type identity, and the
   method-wide sequential binding environment. Rebinding and forward uses

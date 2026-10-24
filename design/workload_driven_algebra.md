@@ -4,7 +4,10 @@ Status: RUNS, 2026-10-24. Runtime matvec first drove scoped resources, then
 automatic shared ownership for ordinary `y = A * x`. The owned example keeps
 constructors, views, traversal and multiplication in jpp. General source type
 construction, efficient iteration, exclusive ownership and fusion remain OPEN.
-Validation: `zig build test demo probes -j4 --summary all` passes 568/568 steps
+`Base.Memory` now adds reusable typed element storage, shared contiguous views
+and partial-construction rollback. The array workload's shape layer remains a
+fixture while a general array interface is developed.
+Validation: `zig build test demo probes -j4 --summary all` passes 587/587 steps
 and 92/92 machinery/probe tests, including every language case and the demo.
 
 The destination is useful tensor computation and quantum simulation. It is a
@@ -191,6 +194,15 @@ It does not collect cycles or make shared mutation exclusive. Scoped leases stay
 separate: putting a scoped borrow in a managed container does not permit escape.
 Those limits are explicit next experiments, not properties hidden by the fixture.
 
+The next storage increment is [Base.Memory](memory.md): a generic initialized
+buffer owns its elements as well as its bytes. Constructor callbacks may fail;
+only the completed prefix is released, in reverse order, and no partial buffer
+is published. Replacement retains the new element before dropping the old one.
+Shared views and owned reads survive the creating function. The library keeps
+each allocation's allocator, while counters and injected failure policies remain
+in tests. Its bounded native initialization loop is a storage primitive, not a
+matrix algorithm or general source iteration feature.
+
 Shape mismatch is checked before result allocation. Allocation errors are finite
 values handled by ordinary methods, including an explicit two-error multiplication
 case. There is no implicit propagation in dispatch. Output reuse conservatively
@@ -227,7 +239,7 @@ are not dependencies of this implementation.
 |---|---|---|
 | Runtime decisions about shapes | Boolean method selection and explicit error results | Multiple dimension checks and structured diagnostics |
 | Runtime-sized input traversal | Borrowed native traversal and annotated source folds | Efficient iteration, including early exit and bounded stack use |
-| Runtime-sized output storage | Ordinary returned managed vectors and existing-output reuse | General collection API and allocation policies |
+| Runtime-sized output storage | Base.Memory typed buffers, initialized-prefix rollback and captured allocation policy | General collection API and array syntax |
 | Ownership and views | Shared managed backing, source view records and scoped lease rejection | Cycles, lifetime optimization, unique owners and exclusive writes |
 | Source type construction | Complex representation/constructor still use native grounds | Nominal record/type construction without hiding conversion policy |
 | Efficient tensor execution | Eager fixed-array operations are a reference | Measure intermediate storage, then derive a fusion/materialization interface |

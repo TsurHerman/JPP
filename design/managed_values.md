@@ -7,8 +7,9 @@ The earlier scoped-matvec experiment remains a resource-scope regression case.
 finalization; `managed_*` rejection cases pin opacity, staging and lease limits.
 The owned matrix workload passes 72 assertions across three caller contexts;
 the isolated value case passes 35. Driver cases also return owned main results.
-Full validation: `zig build test demo probes -j4 --summary all` passes 568/568
-build steps and 92/92 machinery/probe tests, plus all language cases and the demo.
+Full validation including Base.Memory: `zig build test demo probes -j4 --summary all`
+passes 587/587 build steps and 92/92 machinery/probe tests, plus all language cases
+and the demo.
 
 ## The discrepancy exposed by the workload
 
@@ -103,6 +104,11 @@ not collected. Arbitrary native pointer casts, unbalanced retains, stores into
 native caches, incorrect finalizers and allocator lifetimes remain trusted
 adapter responsibilities. Panic, process termination and asynchronous
 cancellation are not normal lexical returns.
+
+`Base.Memory` now supplies the element lifecycle for dynamic owned buffers on top
+of this core. It explicitly owns slice elements, replaces them safely and rolls
+back partial initialization; the core still does not implicitly own arbitrary
+pointer pointees. See the [storage contract](memory.md).
 
 Cleanup is at function exit, not inferred last use. Recursive source traversal
 can retain local values across recursive calls and does not yet promise constant

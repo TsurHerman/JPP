@@ -1,0 +1,74 @@
+using Base
+using Base.Memory
+
+export defaultAllocator
+State = zig{ struct {
+    pub var allocator: std.heap.DebugAllocator(.{}) = .init;
+    pub var created: i64 = 0;
+    pub var freed: i64 = 0;
+    pub fn destroy(_: i64) void { @This().freed += 1; }
+} }
+Handle = zig{ jpp.Managed(i64) }
+Failure = zig{ error{Missing} }
+Result = zig{ error{Missing}!jpp.requireType(STATIC, "Handle") }
+Choice = zig{ union(enum) { held: jpp.requireType(STATIC, "Handle"), empty: void } }
+
+defaultAllocator() = allocatorOf(State)
+allocatorOf(S::type)::Allocator = zig{ S.allocator.allocator() }
+make(scalar::int64) = makeNative(State, scalar)
+makeNative(S::type, scalar::int64) = zig{ blk: {
+    const handle = jpp.createManaged(S.allocator.allocator(), scalar, S.destroy) catch @panic("fixture allocation failed");
+    S.created += 1;
+    break :blk jpp.owned(handle);
+} }
+number(handle::Handle)::int64 = zig{ jpp.managedValue(handle).* }
+asResult(handle::Handle, missing::bool)::Result = zig{ if (missing) error.Missing else handle }
+asChoice(handle::Handle, empty::bool)::Choice = zig{ if (empty) .{ .empty = {} } else .{ .held = handle } }
+Held(T::type) = heldType(T, Choice)
+heldType(T::type, U::type)::bool = zig{ jpp.isVariant(T, U, .held) }
+Empty(T::type) = emptyType(T, Choice)
+emptyType(T::type, U::type)::bool = zig{ jpp.isVariant(T, U, .empty) }
+value(handle::Handle) = number(handle)
+value(Failure.Missing) = 0 - 1
+value(item<:Held) = number(item.payload)
+value(item<:Empty) = 0 - 2
+
+errorData(b<:Buffer) = {
+    check("exact error-union element type is preserved", elementType(b), Result)
+    check("initializer error is stored when it is the declared element type", value(read(b, 0)), 0 - 1)
+    check("successful error-union payload retains its managed value", value(read(b, 1)), 11)
+    write(b, 0, make(70))
+    check("writing success injects the exact error-union payload", value(read(b, 0)), 70)
+    write(b, 1, Failure.Missing)
+    check("writing an error preserves its declared set identity", value(read(b, 1)), 0 - 1)
+    write(b, 0, read(b, 0))
+    check("error-union self replacement keeps its owned payload", value(read(b, 0)), 70)
+}
+errorData(failure::MemoryError) = check("error-element buffer construction succeeds", false, true)
+
+unionData(b<:Buffer) = {
+    check("tagged-union element type is preserved", elementType(b), Choice)
+    check("empty active variant has no managed child", value(read(b, 0)), 0 - 2)
+    check("held active variant owns its managed child", value(read(b, 1)), 21)
+    write(b, 0, asChoice(make(80), false))
+    check("write reconstructs authenticated dispatch variants", value(read(b, 0)), 80)
+    write(b, 1, asChoice(make(90), true))
+    check("replacing a held variant with empty releases its stored child", value(read(b, 1)), 0 - 2)
+    write(b, 0, read(b, 0))
+    check("tagged-union self replacement keeps its owned child", value(read(b, 0)), 80)
+}
+unionData(failure::MemoryError) = check("union-element buffer construction succeeds", false, true)
+
+exercise() = {
+    errorData(buffer(Result, 2) do i { asResult(make(i + 10), i == 0) })
+    unionData(buffer(Choice, 2) do i { asChoice(make(i + 20), i == 0) })
+}
+released() = releasedNative(State)
+releasedNative(S::type)::bool = zig{ S.created == S.freed }
+finish() = finishNative(State)
+finishNative(S::type)::bool = zig{ S.allocator.deinit() == .ok }
+main() = {
+    exercise()
+    check("stored sums and overwritten payloads all release once", released(), true)
+    check("sum elements and buffer controls leave no allocator leaks", finish(), true)
+}

@@ -1,0 +1,9 @@
+using Base.Memory
+using Base.Scope
+
+acquire()::int64 = 7
+release(resource)::nothing = zig{ { _ = resource.value; } }
+typeOf(value)::type = zig{ @TypeOf(value) }
+main() = withResource(acquire, release) do resource {
+    buffer(typeOf(resource), 1) do index::int64 { resource }
+}

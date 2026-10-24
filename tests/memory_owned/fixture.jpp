@@ -1,0 +1,77 @@
+using Base.Memory
+
+export Handle, InitError, make, payload, defaultAllocator, alternateAllocator
+export created, freed, live, calls, callTrace, dropTrace, prepare, mark, shouldFail
+export defaults, sameType, finish
+
+State = zig{ struct {
+    pub var allocator: std.heap.DebugAllocator(.{}) = .init;
+    pub var alternate: std.heap.DebugAllocator(.{}) = .init;
+    pub var created: i64 = 0;
+    pub var freed: i64 = 0;
+    pub var calls: i64 = 0;
+    pub var call_trace: i64 = 0;
+    pub var drop_trace: i64 = 0;
+    pub var fail_at: i64 = -1;
+    pub var defaults: i64 = 0;
+
+    pub fn destroy(value: i64) void {
+        @This().freed += 1;
+        @This().drop_trace = @This().drop_trace *% 10 +% value;
+    }
+} }
+Handle = zig{ jpp.Managed(i64) }
+InitError = zig{ error{Stopped} }
+
+# The caller chooses this policy. The library stores its chosen allocator.
+defaultAllocator() = allocatorFrom(State)
+allocatorFrom(S::type)::Allocator = zig{ blk: {
+    S.defaults += 1;
+    break :blk S.allocator.allocator();
+} }
+alternateAllocator() = alternateFrom(State)
+alternateFrom(S::type)::Allocator = zig{ S.alternate.allocator() }
+
+make(value::int64)::Handle = makeIn(State, value)
+makeIn(S::type, value::int64) = zig{ blk: {
+    const handle = jpp.createManaged(S.allocator.allocator(), value, S.destroy) catch @panic("fixture element allocation failed");
+    S.created += 1;
+    break :blk jpp.owned(handle);
+} }
+payload(handle::Handle)::int64 = zig{ jpp.managedValue(handle).* }
+sameType(A::type, B::type)::bool = zig{ A == B }
+
+prepare(index::int64) = prepareState(State, index)
+prepareState(S::type, index::int64)::nothing = zig{ {
+    S.fail_at = index;
+    S.calls = 0;
+    S.call_trace = 0;
+    S.drop_trace = 0;
+} }
+mark(index::int64) = markState(State, index)
+markState(S::type, index::int64)::nothing = zig{ {
+    S.calls += 1;
+    S.call_trace = S.call_trace *% 10 +% (index + 1);
+} }
+shouldFail(index::int64) = failState(State, index)
+failState(S::type, index::int64)::bool = zig{ index == S.fail_at }
+created() = createdState(State)
+createdState(S::type)::int64 = zig{ S.created }
+freed() = freedState(State)
+freedState(S::type)::int64 = zig{ S.freed }
+live() = liveState(State)
+liveState(S::type)::int64 = zig{ S.created - S.freed }
+calls() = callsState(State)
+callsState(S::type)::int64 = zig{ S.calls }
+callTrace() = callTraceState(State)
+callTraceState(S::type)::int64 = zig{ S.call_trace }
+dropTrace() = dropTraceState(State)
+dropTraceState(S::type)::int64 = zig{ S.drop_trace }
+defaults() = defaultsState(State)
+defaultsState(S::type)::int64 = zig{ S.defaults }
+finish() = finishState(State)
+finishState(S::type)::bool = zig{ blk: {
+    const primary_ok = S.allocator.deinit() == .ok;
+    const alternate_ok = S.alternate.deinit() == .ok;
+    break :blk primary_ok and alternate_ok;
+} }

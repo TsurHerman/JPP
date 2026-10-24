@@ -1,0 +1,5 @@
+using Base.Memory
+
+Result = zig{ anyerror!i64 }
+initialize(index::int64)::Result = zig{ index }
+main() = buffer(initialize, int64, 1)

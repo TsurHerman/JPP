@@ -1,0 +1,73 @@
+using Base.Memory
+
+export Handle, Failure, prepare, failingAllocator, mark, make
+export calls, trace, created, freed, releaseTrace, allocations, deallocations, balanced, failed, finish, typeOf, lookalikeType
+
+Failure = zig{ error{ OutOfMemory, InvalidSize, Stopped } }
+State = zig{ struct {
+    pub const Payload = struct { value: i64 };
+    pub var allocator: std.heap.DebugAllocator(.{}) = .init;
+    pub var failing: std.testing.FailingAllocator = undefined;
+    pub var calls: i64 = 0;
+    pub var trace: i64 = 0;
+    pub var created: i64 = 0;
+    pub var freed: i64 = 0;
+    pub var release_trace: i64 = 0;
+    pub fn destroy(payload: Payload) void {
+        @This().freed += 1;
+        @This().release_trace = @This().release_trace *% 10 +% (payload.value + 1);
+    }
+} }
+Payload = State.Payload
+Handle = zig{ jpp.Managed(jpp.requireType(STATIC, "Payload")) }
+
+prepare(failIndex::int64) = prepareState(State, failIndex)
+prepareState(S::type, failIndex::int64)::nothing = zig{ {
+    const limit: usize = if (failIndex < 0) std.math.maxInt(usize) else @intCast(failIndex);
+    S.failing = std.testing.FailingAllocator.init(S.allocator.allocator(), .{ .fail_index = limit });
+    S.calls = 0;
+    S.trace = 0;
+    S.created = 0;
+    S.freed = 0;
+    S.release_trace = 0;
+} }
+failingAllocator() = allocatorState(State)
+allocatorState(S::type)::Allocator = zig{ S.failing.allocator() }
+mark(index::int64) = markState(State, index)
+markState(S::type, index::int64)::nothing = zig{ {
+    S.calls += 1;
+    S.trace = S.trace *% 10 +% (index + 1);
+} }
+make(index::int64) = makeState(State, index)
+makeState(S::type, index::int64) = zig{ blk: {
+    const handle = jpp.createManaged(S.allocator.allocator(), S.Payload{ .value = index }, S.destroy) catch @panic("fixture element allocation failed");
+    S.created += 1;
+    break :blk jpp.owned(handle);
+} }
+calls() = callsState(State)
+callsState(S::type)::int64 = zig{ S.calls }
+trace() = traceState(State)
+traceState(S::type)::int64 = zig{ S.trace }
+created() = createdState(State)
+createdState(S::type)::int64 = zig{ S.created }
+freed() = freedState(State)
+freedState(S::type)::int64 = zig{ S.freed }
+releaseTrace() = releaseTraceState(State)
+releaseTraceState(S::type)::int64 = zig{ S.release_trace }
+allocations() = allocationsState(State)
+allocationsState(S::type)::int64 = zig{ @intCast(S.failing.allocations) }
+deallocations() = deallocationsState(State)
+deallocationsState(S::type)::int64 = zig{ @intCast(S.failing.deallocations) }
+balanced() = balancedState(State)
+balancedState(S::type)::bool = zig{ S.failing.allocated_bytes == S.failing.freed_bytes }
+failed() = failedState(State)
+failedState(S::type)::bool = zig{ S.failing.has_induced_failure }
+finish() = finishState(State)
+finishState(S::type)::bool = zig{ S.allocator.deinit() == .ok }
+typeOf(value)::type = zig{ @TypeOf(value) }
+lookalikeType(T::type)::type = zig{ struct {
+    pub const Element = T.Element;
+    owner: @FieldType(T, "owner"),
+    offset: usize,
+    count: usize,
+} }

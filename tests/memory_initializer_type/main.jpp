@@ -1,0 +1,3 @@
+using Base.Memory
+
+main() = buffer(int64, 1) do index::int64 { true }

@@ -76,6 +76,7 @@ Status of the major features:
 | repeated type binder = identity; `where T == S` = mutual direct relation; all predicate conjuncts participate in dominance | RUNS (type_bindings, where_gate, gate_conjunction; negative: pointwise_gap) |
 | tiering & hot-swap, symbol-name-as-cache-key, sessions | RATIFIED (soprobe touches the dlsym venue) |
 | shared ownership of managed values, including returned views and closure captures | RUNS (managed_values and managed_* cases); single-thread reference counting, lexical cleanup, trusted native adapters |
+| generic owned element storage, checked contiguous views and failure rollback | RUNS (Base.Memory, memory_owned, memory_failures, memory_sums); array syntax and multidimensional representation remain OPEN |
 | ownership optimization, exclusive mutation, threading, stdlib strategy, tensors, macros, ledger tooling | OPEN (§11) |
 | dispatched resource cleanup and opaque scoped borrows with structural result rejection | RUNS (Base.Scope, scoped_resource and scoped_* rejection cases); exclusive lease contracts remain OPEN |
 | proof-directed mutable views and last-use cleanup insertion | VALIDATED isolated [Lean/native probe](spike/lean_borrows/README.md); caller pooling, non-escape checks and modeled error cleanup; language integration remains OPEN |
@@ -982,6 +983,37 @@ The whole surface reduces to one mechanism:
   native ownership bookkeeping remain trusted. Unique owners, exclusive writes,
   last-use cleanup and constant-stack source iteration remain OPEN.
   [Ownership contract and limits](design/managed_values.md).
+- **Owned storage (RUNS, 2026-10-24).** Explicit `using Base.Memory` supplies
+  `buffer(T, count) do i { element }`, along with `read`, `write`, `view`, `length`
+  and `elementType`. `Buffer` is an ordinary predicate identifying authenticated
+  library views. Each backing allocation owns its initialized elements, including
+  managed records, closures and other buffers. Construction invokes the initializer
+  once per ascending zero-based index and publishes only fully initialized storage.
+  Failure releases the completed prefix in reverse order and frees the raw slots;
+  failure to allocate the ownership header rolls back the complete contents.
+
+  T is explicit, so empty construction invokes no callback. An initializer
+  returning exactly T supplies data; otherwise finite `E!T` supplies a fallible
+  initializer. This distinction permits error-valued elements without treating
+  their data as construction failures. This is an explicit library protocol;
+  dispatch still supplies no implicit propagation. Incorrect element types and
+  open initializer errors are rejected.
+
+  `write` retains the incoming element before replacing and releasing the old one.
+  It accepts the exact element type or its compatible dispatched sum branches,
+  with no numeric conversion. `read` returns an owned copy. `view(b, start, count)`
+  validates a contiguous subrange and retains the same backing without allocating;
+  a surviving view keeps every backing element alive. Native accesses validate
+  the descriptor and index. Invalid views return `InvalidRange`; invalid read/write
+  indices panic. Shared mutation remains observable.
+
+  `buffer(T, count, allocator) do i { element }` selects an explicit native
+  `Allocator`; otherwise an ordinary `defaultAllocator()` call selects the policy,
+  with the page allocator as the default. The allocation-time allocator is stored
+  with the backing, so later caller policies do not change deallocation. Its context
+  must outlive all views. Initialization uses a bounded-stack native loop; general
+  source iteration, resizing, bracket syntax and array layout are separate work.
+  [Storage contract](design/memory.md).
 - **Scoped resources (RUNS, 2026-10-24).** Explicit `using Base.Scope`
   supplies `withResource(acquire, release) do resource { body }`. Acquisition is
   a zero-argument callable invoked inside the scope. The overload
@@ -1532,6 +1564,8 @@ print/algebra demo):
   next exposed scoped allocation and view escape, motivating the scoped-borrow
   result boundary. Requiring callbacks around every output then exposed the need
   for ordinary owned returns; shared managed values now support `y = A * x`.
+  `Base.Memory` now supplies generic owned element storage and construction
+  rollback, the foundation for replacing the workload's float64-only adapter.
   The [experiment, criticism, and next gaps](design/workload_driven_algebra.md)
   distinguish runnable libraries from unresolved storage and ownership choices.
   Continue writing the promise catalog (`tests/README.md`) into executable claims. The
