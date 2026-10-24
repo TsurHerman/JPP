@@ -303,19 +303,23 @@ syntax through ordinary imports, then parses each file with its fixed table.
 An exported word carries its binary syntax through `using`, re-exports,
 facades, folder aggregation and public import cycles. A private declaration
 stays local. Identical visible declarations coalesce; conflicting precedence
-or associativity is an error, including conflicts with standard syntax. Import
+or associativity is an error, including conflicts with imported Base syntax. Import
 order does not choose between conflicting parsing rules. Caller context can
 change the method selected by a resulting call, but cannot reparse a library
 body or introduce binary syntax into that library.
 
-The standard operators are declared through the same directive in
-[`src/syntax.jpp`](src/syntax.jpp), a syntax-only bootstrap shared by every
-file: `||` at 4, `&&` at 6, `==`, `<`, `>` at 8, `+`, `-` at 10, and `*`, `/`
-at 20, all left-associative. This preserves their existing spelling even in
-files that declare a required operator without importing an implementation.
-The bootstrap supplies no word declarations, methods or exports. Calls still
-require a local definition, explicit import or export-only requirement, with
-implementations selected through ordinary dispatch.
+The standard operators follow exactly the same scope rule. Their declarations
+live alongside their definitions in [Base.Arithmetic](Base/Arithmetic.jpp)
+(`+`, `-` at 10; `*`, `/` at 20), [Base.Boolean](Base/Boolean.jpp)
+(`||` at 4; `&&` at 6), [Base.Comparison](Base/Comparison.jpp) (`<`, `>` at 8)
+and [Base.Equality](Base/Equality.jpp) (`==` at 8), all left-associative.
+`using Base` brings the facade's exported syntax and methods; a leaf import
+brings only that leaf's public interface. No operator syntax is installed
+globally. A method definition or `export +` alone does not declare infix syntax.
+An independent provider or required-word interface can author its own
+`@defineBinaryKeyword(+, 10)` and export `+`; the declaration does not supply an
+implementation. A provider can choose other grouping when the conflicting
+Base declaration is not imported. Calls retain ordinary dispatch.
 
 Punctuation words use ASCII `! $ % & * + - / < = > ? ^ | ~`; the single `=`
 and language keywords are reserved. Punctuation is tokenized in maximal runs;
@@ -1557,8 +1561,9 @@ print/algebra demo):
   the same byte escaping, preserving `Base`/`base` and `a.b`/`a_b` identities
   on case-insensitive filesystems and avoiding driver/runtime collisions
   (`module_encoding`).
-  Header discovery resolves exported syntax before body parsing; the shared
-  `src/syntax.jpp` bootstrap declares the standard operators without methods.
+  Header discovery resolves exported syntax before body parsing. Standard
+  operators are declared in Base and follow the same export/import boundaries;
+  the compiler supplies no global operator syntax.
 - `tests/` — executable language cases replacing the original demo.
   `caller_context` exercises generic arithmetic supplied by the caller;
   `override` and `depth_override` exercise overrides reaching into

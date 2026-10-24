@@ -1,0 +1,7 @@
+using Base
+
+main() = {
+    check("Base facade forwards arithmetic syntax", 2 + 3 * 4, 14)
+    check("Base facade forwards comparison and equality syntax", 1 < 2 == true, true)
+    check("Base facade forwards Boolean syntax", true || false && false, true)
+}

@@ -1,0 +1,7 @@
+using Base.Comparison
+using Base.Test
+
+main() = {
+    check("comparison leaf declares less than", 1 < 2, true)
+    check("comparison leaf declares greater than", 3 > 2, true)
+}

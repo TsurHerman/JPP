@@ -1,4 +1,6 @@
 # Ordinary boolean words. Like other calls, their inputs are evaluated eagerly.
+@defineBinaryKeyword(||, 4)
+@defineBinaryKeyword(&&, 6)
 export &&, ||
 
 &&(left::bool, right::bool)::bool = zig{ left and right }

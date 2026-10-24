@@ -12,7 +12,7 @@
 //   expr: literals, idents, calls, { blocks with immutable name = expr binds }, zig{ raw ground },
 //         @defineBinaryKeyword(name, precedence[, left|right|none]) declares
 //         infix spelling for ordinary words; exported syntax follows using.
-//         src/syntax.jpp supplies the standard syntax, not implementations.
+//         Base declares its operators alongside their ordinary methods.
 //   params: x (bare) | x::typename (exact) | x::T where T (type var)
 //         | x<:Pred (predicate qual; sugar for x::T + gate, T fresh —
 //           `::` takes a TYPE, `<:` takes a PREDICATE, never swapped)
@@ -1668,14 +1668,6 @@ fn hasWord(words: []const []const u8, word: []const u8) bool {
 // Syntax is part of an exported word's interface, not its implementation or
 // accumulated call context. Resolve the finite interface before parsing bodies.
 fn moduleBinarySyntax(a: std.mem.Allocator, graph: *const ModuleGraph, modules: []const Mod, facade_view: []const ?usize) ![][]const BinaryKeyword {
-    const source = @embedFile("syntax.jpp");
-    var bootstrap = Parser{
-        .toks = try lex(source, try a.alloc(Tok, source.len + 1)),
-        .a = a,
-        .source = source,
-        .path = "src/syntax.jpp",
-    };
-    const defaults = (try bootstrap.parseInterface("syntax")).binary_keywords;
     const public = try a.alloc(std.ArrayList(BinaryKeyword), graph.names.len);
     for (public, 0..) |*keywords, i| {
         keywords.* = .empty;
@@ -1706,7 +1698,6 @@ fn moduleBinarySyntax(a: std.mem.Allocator, graph: *const ModuleGraph, modules: 
     const result = try a.alloc([]const BinaryKeyword, modules.len);
     for (modules, 0..) |module, i| {
         var keywords: std.ArrayList(BinaryKeyword) = .empty;
-        try keywords.appendSlice(a, defaults);
         for (module.binary_keywords) |keyword| _ = try appendBinary(a, &keywords, keyword);
         // A cycle's shared public interface is visible to each member, just as
         // its exported words are, while private syntax was never seeded above.

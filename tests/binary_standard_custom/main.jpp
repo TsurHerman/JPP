@@ -1,0 +1,10 @@
+using Base.Test
+using Base.Equality
+using bridge
+
+main() = {
+    check("independent provider chooses plus precedence", 1 + 2 * 3, 36)
+    check("independent provider chooses right plus association", 1 + 2 + 3, 33)
+    check("parentheses override independent plus association", (1 + 2) + 3, 123)
+    check("other Base leaves coexist with custom arithmetic syntax", 1 + 2 == 12, true)
+}

@@ -13,4 +13,6 @@ prefix calls, callback values, `bindword`, `do` bodies or ordinary guards.
 A binary word supplied as a callable input applies that input directly.
 Operand producers remain eager, execute once, and preserve written order even
 for right-associated trees. Comments, strings and native grounds do not declare
-syntax. The standard arithmetic, comparison and Boolean grouping is preserved.
+syntax. `using Base` supplies the standard arithmetic, comparison and Boolean
+syntax, preserving its grouping. The identical local `+` declaration coalesces
+with the imported rule.

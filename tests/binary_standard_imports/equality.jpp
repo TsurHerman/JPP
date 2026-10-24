@@ -1,0 +1,7 @@
+using Base.Equality
+using Base.Test
+
+main() = {
+    check("equality leaf declares infix equality", 2 == 2, true)
+    check("equality implementation keeps private Boolean syntax", isOneOf(2, 1, 2, 3), true)
+}

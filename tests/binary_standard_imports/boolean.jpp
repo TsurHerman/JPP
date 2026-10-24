@@ -1,0 +1,7 @@
+using Base.Boolean
+using Base.Test
+
+main() = {
+    check("Boolean leaf declares disjunction and conjunction", true || false && false, true)
+    check("parentheses override imported Boolean precedence", (true || false) && false, false)
+}

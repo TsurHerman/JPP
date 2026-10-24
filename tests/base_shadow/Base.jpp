@@ -1,3 +1,4 @@
+@defineBinaryKeyword(+, 10)
 # This source module replaces the ordinary library module in full.
 export +
 

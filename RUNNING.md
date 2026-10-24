@@ -48,8 +48,11 @@ Binary syntax follows the exported word. A library can declare
 larger precedence numbers bind more tightly. Put directives before methods and
 constants. Headers are resolved before bodies are parsed, so re-exports and
 cycles carry the same syntax while conflicting visible declarations error.
-The standard operator declarations live in `src/syntax.jpp`; that shared
-bootstrap adds syntax without importing implementations. See README §4.
+The standard operator declarations live beside their methods in Base.Arithmetic,
+Base.Boolean, Base.Comparison and Base.Equality. Import the corresponding leaf
+or `Base` to use its exported infix syntax; there is no global syntax prelude.
+Independent providers and required-word interfaces declare their own syntax.
+See README §4.
 
 For a larger runnable example, read [the checkout case study](tests/checkout/test.md):
 
@@ -205,7 +208,6 @@ pack syntax, and module paths; they do not reach Zig compilation.
 | `build.zig` | orchestrator (ratified: zig build drives jpp) |
 | `src/jpp.zig` | the machinery: methods-as-data interpreters, dispatch, `<:` order, collapse — executes at COMPTIME inside generated code; machinery tests live inline |
 | `src/jppc.zig` | the transpiler: lexer -> headers/module graph/imported syntax -> body parser -> ANF -> data-literal printer -> driver; body parsing/normalization stay file-local, dispatch stays in jpp.zig |
-| `src/syntax.jpp` | syntax-only bootstrap: standard binary-word precedence and associativity declared with `@defineBinaryKeyword` |
 | `src/ast.zig` | the ratified three-layer AST model (Expr/Method/FlatBody); jppc does not consume it yet — acknowledged debt |
 | `tests/` | the language cases: each folder a tree; programs are root modules that define `main` (see `tests/README.md`) |
 | `Base/` | the jpp library namespace — foundation plus explicit Memory, Scope, Reflection, FixedArray, Complex and LinearAlgebra modules; source modules can shadow matching bundled paths. Explicit `using Base.Zig` exposes native namespaces/types/constants; native calls still use `zig{}`. |

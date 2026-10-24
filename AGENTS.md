@@ -17,6 +17,12 @@ a feature; preserve the ratified semantics unless the task changes them.
   and print Zig data literals. Keep parsing/normalization file-local and call
   semantics context-blind; module graph assembly handles paths, facades, and
   import-cycle units.
+- Binary-word syntax belongs to a word's exported interface. Resolve header
+  declarations through explicit imports before parsing bodies, including facades
+  and cycles; caller context never changes grouping. Base declares its operators
+  alongside their methods. There is no global operator-syntax prelude. Independent
+  providers and required-word interfaces author their own syntax; a method or
+  export-only word declaration does not implicitly make that word infix.
 - `src/jpp.zig` owns dispatch, binding, context accumulation, specificity,
   and the order word. These execute at Zig comptime in generated code.
 - Preserve caller-first accumulated context, pointwise dominance rather

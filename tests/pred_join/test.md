@@ -23,8 +23,9 @@ Even when containment is obvious from their bodies, the compiler does not
 prove an order from it.
 
 `||` and `&&` are ordinary exported functions defined over bool in `preds.jpp`.
-The parser supplies infix spelling and precedence. The `Prec` probe checks
-that `Signed(T) && Unsigned(T) || Unsigned(T)` means `(A && B) || B`: it must
+That same module declares their infix spelling and precedence with
+`@defineBinaryKeyword`, and exporting the words carries their syntax. The `Prec`
+probe checks that `Signed(T) && Unsigned(T) || Unsigned(T)` means `(A && B) || B`: it must
 be true for an unsigned type. The other grouping would be false.
 
 Type variables bound in signatures may be passed into predicate bodies;

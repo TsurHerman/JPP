@@ -1,3 +1,4 @@
+@defineBinaryKeyword(<, 8)
 using Base.Any
 using Base.Arithmetic
 export twice, policy, <, saved, privateCallback

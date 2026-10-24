@@ -1,0 +1,9 @@
+using Base.Test
+
++(a::int64, b::int64)::int64 = zig{ a + b }
+invoke(f, a, b) = f(a, b)
+
+main() = {
+    check("local operator definitions remain callable without syntax", +(2, 3), 5)
+    check("local operator values need no binary declaration", invoke(+, 2, 3), 5)
+}

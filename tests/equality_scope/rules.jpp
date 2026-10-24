@@ -1,3 +1,4 @@
+@defineBinaryKeyword(==, 8)
 using Base.Any
 using order
 export accepts

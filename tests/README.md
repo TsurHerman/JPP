@@ -86,6 +86,19 @@ incompatible declarations exposed by imports, and `binary_wildcard_conflict`
 checks the same rule through a sibling aggregate. An unused aggregate cannot
 introduce such a conflict into a facade that selects only one provider.
 
+Standard operators have the same visibility rules. `binary_standard_imports`
+checks `Base`, owning leaf imports, and explicit operator reexports.
+`binary_standard_custom` imports an independent `+` provider with different
+precedence and associativity while unrelated Base leaves remain usable;
+`binary_standard_conflict` rejects importing it alongside `Base.Arithmetic`.
+`binary_standard_missing`, `binary_standard_local`, and
+`binary_standard_unrelated` reject infix `+` without imported or authored syntax,
+including when a local method exists. `binary_standard_narrow` and
+`binary_standard_hidden` reject syntax leaking through private dependencies or
+helper reexports. `binary_standard_caller` rejects attempts to supply a library's
+syntax through its caller context. Standard binary syntax has no implicit
+global prelude.
+
 The declaration and type-value boundary cases are `declaration_names`,
 `type_values`, `type_bindings`, `undeclared_order`, `unused_input`,
 `unused_ground`, `unused_untyped_ground`, `unused_anonymous`, `any`, and
@@ -264,7 +277,7 @@ multidimensional shape remain separate layers.
 | 7 | Collapse: resolving module owns the instance (§9) | `collapse_dependencies`, `collapse_imports`, `checkout`; machinery tests | symbol-hash stability once hashes land |
 | 8 | Exports gate everything (§1) | `export_gate`, `private_downstream` (negative); `private_helpers`; machinery tests (fixture) | `M.f` qualification path once surface lands |
 | 9 | The `<:` order word (§9) | `order_injection`, `order_refines`, `order_variables`, `order_negative`, `type_bindings`, `lattice` (diamond), `lattice_bridge` (caller closes a gap); machinery tests (7 ironing cases) | transitive closure: `lattice_gap` pins that there is none, and that the gap is an ambiguity |
-| 16 | Operators are ordinary words: infix is surface only (§4) | `pred_join` (`\|\|`, `&&` and precedence); `value_equality` (`==`); `base_import`, `base_shadow`, `base_missing`, `base_mixed`; `checkout` (Base arithmetic); machinery tests (`+` shadowed) | more widths and promotion |
+| 16 | Operators are ordinary words: infix syntax follows export and using (§4) | `binary_keywords`, `binary_imports`, `binary_standard_*` (declarations, grouping and visibility); `pred_join` (`\|\|`, `&&` and precedence); `value_equality` (`==`); `base_import`, `base_shadow`, `base_missing`, `base_mixed`; `checkout` (Base arithmetic); machinery tests (`+` shadowed) | more widths and promotion |
 | 10 | Binder: packs, named args (§4) | named_arguments, named_specificity, named_context, named_instances; varargs, varargs_dispatch, varargs_forward; binderprobe | defaults |
 | 11 | Demand-driven enum tables and injected variant tables (§4) | native resolver tests; enum_demand; variant_dispatch; variant_static; enum_members; dwarf_offsets; enum_pattern_*; json_dispatch; variant rejection cases, enum_open, enum_missing_member, enum_member_non_enum | arbitrary static pattern expressions; general result joins; optimal decisions for interacting inputs |
 | 12 | Parametric type-words (§4) | vecprobe (spike) | surface braces |

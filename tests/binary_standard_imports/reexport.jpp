@@ -1,0 +1,4 @@
+using bridge
+using Base.Test
+
+main() = check("reexported standard word carries its syntax", 1 + 2 + 3, 6)
