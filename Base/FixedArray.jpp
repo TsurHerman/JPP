@@ -1,0 +1,115 @@
+# An adapter for native, homogeneous fixed arrays. This does not select jpp's
+# future collection representation. Traversal invokes only explicit callbacks.
+export vector, map, zipWith, fold, flatMap, transpose, elementType, length, at
+
+# The shared element type needs a witness, so this constructor is nonempty.
+vector(xs::T...) where T = zig{
+    blk: {
+        const fields = @typeInfo(@TypeOf(xs)).@"struct".fields;
+        var result: [fields.len]T = undefined;
+        inline for (fields, 0..) |field, i| result[i] = @field(xs, field.name);
+        break :blk result;
+    }
+}
+
+# Result inference inspects an actual application expression; it never calls a
+# callback on fabricated values. Empty inputs consequently need another API.
+map(f, a) = zig{
+    blk: {
+        const A = @typeInfo(@TypeOf(a));
+        if (A != .array) @compileError("FixedArray.map requires a native fixed array");
+        if (A.array.len == 0) @compileError("FixedArray.map requires a nonempty array");
+        const R = @TypeOf(jpp.apply(f, .{a[0]}));
+        var result: [A.array.len]R = undefined;
+        for (a, 0..) |value, i| result[i] = jpp.apply(f, .{value});
+        break :blk result;
+    }
+}
+
+zipWith(f, a, b) = zig{
+    blk: {
+        const A = @typeInfo(@TypeOf(a));
+        const B = @typeInfo(@TypeOf(b));
+        if (A != .array or B != .array) @compileError("FixedArray.zipWith requires native fixed arrays");
+        if (A.array.len != B.array.len) @compileError("FixedArray.zipWith length mismatch");
+        if (A.array.len == 0) @compileError("FixedArray.zipWith requires nonempty arrays");
+        const R = @TypeOf(jpp.apply(f, .{ a[0], b[0] }));
+        var result: [A.array.len]R = undefined;
+        for (a, b, 0..) |left, right, i| result[i] = jpp.apply(f, .{ left, right });
+        break :blk result;
+    }
+}
+
+# Left fold: f(f(initial, a[0]), a[1]), in increasing index order. The callback
+# must keep the accumulator's type. An empty input returns the seed untouched.
+fold(f, initial, a) = zig{
+    blk: {
+        const A = @typeInfo(@TypeOf(a));
+        if (A != .array) @compileError("FixedArray.fold requires a native fixed array");
+        if (A.array.len == 0) break :blk initial;
+        const R = @TypeOf(jpp.apply(f, .{ initial, a[0] }));
+        if (R != @TypeOf(initial)) @compileError("FixedArray.fold callback must preserve the accumulator type");
+        var result = initial;
+        for (a) |value| result = jpp.apply(f, .{ result, value });
+        break :blk result;
+    }
+}
+
+# Each callback returns an equally shaped native array; concatenate those
+# arrays in input order. A zero-length callback result still runs the callback.
+flatMap(f, a) = zig{
+    blk: {
+        const A = @typeInfo(@TypeOf(a));
+        if (A != .array) @compileError("FixedArray.flatMap requires a native fixed array");
+        if (A.array.len == 0) @compileError("FixedArray.flatMap requires a nonempty array");
+        const R = @TypeOf(jpp.apply(f, .{a[0]}));
+        const row = @typeInfo(R);
+        if (row != .array) @compileError("FixedArray.flatMap callback must return a native fixed array");
+        var result: [A.array.len * row.array.len]row.array.child = undefined;
+        for (a, 0..) |value, i| {
+            const values = jpp.apply(f, .{value});
+            for (values, 0..) |item, j| result[i * row.array.len + j] = item;
+        }
+        break :blk result;
+    }
+}
+
+# Rectangular rows have one array type. No arithmetic or dispatch is hidden in
+# this permutation; zero rows or zero columns retain their native shape.
+transpose(matrix) = zig{
+    blk: {
+        const M = @typeInfo(@TypeOf(matrix));
+        if (M != .array) @compileError("FixedArray.transpose requires a native matrix");
+        const Row = @typeInfo(M.array.child);
+        if (Row != .array) @compileError("FixedArray.transpose requires fixed array rows");
+        var result: [Row.array.len][M.array.len]Row.array.child = undefined;
+        for (matrix, 0..) |row, i| {
+            for (row, 0..) |value, j| result[j][i] = value;
+        }
+        break :blk result;
+    }
+}
+
+elementType(a)::type = zig{
+    blk: {
+        const A = @typeInfo(@TypeOf(a));
+        if (A != .array) @compileError("FixedArray.elementType requires a native fixed array");
+        break :blk A.array.child;
+    }
+}
+
+length(a)::int64 = zig{
+    blk: {
+        const A = @typeInfo(@TypeOf(a));
+        if (A != .array) @compileError("FixedArray.length requires a native fixed array");
+        break :blk @intCast(A.array.len);
+    }
+}
+
+# Zero-based native indexing; Zig's ordinary safety checks guard the boundary.
+at(a, index::int64) = zig{
+    blk: {
+        if (@typeInfo(@TypeOf(a)) != .array) @compileError("FixedArray.at requires a native fixed array");
+        break :blk a[@intCast(index)];
+    }
+}

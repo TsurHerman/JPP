@@ -1,0 +1,4 @@
+using Base.FixedArray
+using Base.LinearAlgebra
+
+main() = contract(vector(1.0, 2.0), vector(1.0, 2.0, 3.0))

@@ -1,0 +1,5 @@
+using Base.Complex
+using Base.FixedArray
+using Base.LinearAlgebra
+
+main() = contract(vector(complex(1.0, 0.0)), vector(2.0))

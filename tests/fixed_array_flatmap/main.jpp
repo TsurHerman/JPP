@@ -1,0 +1,2 @@
+using Base.FixedArray
+main() = flatMap(vector(1, 2)) do x { x }

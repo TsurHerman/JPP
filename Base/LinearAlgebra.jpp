@@ -1,0 +1,42 @@
+# Eager fixed-shape algebra over the explicit FixedArray adapter.
+# Arithmetic and reduction policies remain ordinary caller-dispatched words.
+using Base.Arithmetic
+using Base.Complex
+using Base.FixedArray
+export sum, contract, inner, matvec, matmul, tensor, kron, adjoint, scale, add, subtract
+
+sum(values) = fold(+, zero(elementType(values)), values)
+
+# Contraction is bilinear. Only the Hermitian inner product conjugates its left input.
+contract(a, b) = sum(zipWith(*, a, b))
+inner(a, b) = sum(zipWith(a, b) do x, y { conjugate(x) * y })
+
+matvec(matrix, values) = map(matrix) do row { contract(row, values) }
+
+matmul(a, b) = {
+    columns = transpose(b)
+    map(a) do row {
+        map(columns) do column { contract(row, column) }
+    }
+}
+
+tensor(a, b) = flatMap(a) do x {
+    map(b) do y { x * y }
+}
+
+kron(a, b) = flatMap(a) do leftRow {
+    map(b) do rightRow {
+        flatMap(leftRow) do x {
+            map(rightRow) do y { x * y }
+        }
+    }
+}
+
+adjoint(matrix) = transpose(map(matrix) do row { map(conjugate, row) })
+
+scale(matrix, scalar) = map(matrix) do row {
+    map(row) do value { value * scalar }
+}
+
+add(a, b) = zipWith(a, b) do leftRow, rightRow { zipWith(+, leftRow, rightRow) }
+subtract(a, b) = zipWith(a, b) do leftRow, rightRow { zipWith(-, leftRow, rightRow) }

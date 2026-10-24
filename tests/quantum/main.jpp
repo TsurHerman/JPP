@@ -1,0 +1,73 @@
+using Base
+using Base.FixedArray
+using Base.Complex
+using Base.LinearAlgebra
+using quantum
+
+# Tolerances belong to this numerical fixture, not language value equality.
+closeReal(actual::float64, expected::float64)::bool = zig{
+    @abs(actual - expected) <= 1.0e-12
+}
+closeComplex(actual::Complex64, expected::Complex64) =
+    closeReal(actual.re, expected.re) && closeReal(actual.im, expected.im)
+closeVector(actual, expected) = fold(&&, true, zipWith(closeComplex, actual, expected))
+closeMatrix(actual, expected) = fold(&&, true, zipWith(closeVector, actual, expected))
+closeProbabilities(actual, expected) = fold(&&, true, zipWith(closeReal, actual, expected))
+
+# This producer is runtime data and counts evaluations across native kernels.
+Runtime = zig{ struct { var evaluations: i64 = 0; } }
+runtimeAmplitude(state::type)::float64 = zig{ blk: { state.evaluations += 1; break :blk 0.6; } }
+evaluations(state::type)::int64 = zig{ state.evaluations }
+
+main() = {
+    check("left tensor factor flips the more significant bit",
+          closeVector(matvec(leftGate(pauliX()), ket00()), ket10()), true)
+    check("right tensor factor flips the less significant bit",
+          closeVector(matvec(rightGate(pauliX()), ket00()), ket01()), true)
+    check("CNOT leaves zero control and zero target unchanged", closeVector(matvec(cnot(), ket00()), ket00()), true)
+    check("CNOT leaves zero control and one target unchanged", closeVector(matvec(cnot(), ket01()), ket01()), true)
+    check("CNOT flips zero target with one control", closeVector(matvec(cnot(), ket10()), ket11()), true)
+    check("CNOT flips one target with one control", closeVector(matvec(cnot(), ket11()), ket10()), true)
+
+    check("Hadamard squared is identity", closeMatrix(matmul(hadamard(), hadamard()), identityGate()), true)
+    check("phase gate times its adjoint is identity", closeMatrix(matmul(adjoint(phaseS()), phaseS()), identityGate()), true)
+    check("Hadamard prepares equal positive amplitudes", closeVector(matvec(hadamard(), ket0()), plus()), true)
+    check("positive relative phase interferes toward zero", closeVector(matvec(hadamard(), plus()), ket0()), true)
+    check("negative relative phase interferes toward one", closeVector(matvec(hadamard(), minus()), ket1()), true)
+    check("phase gate rotates the imaginary amplitude",
+          closeVector(matvec(phaseS(), plus()), vector(complex(invSqrtTwo(), 0.0), complex(0.0, invSqrtTwo()))), true)
+    hsh = matvec(hadamard(), matvec(phaseS(), matvec(hadamard(), ket0())))
+    check("phase rotation survives interference in both components",
+          closeVector(hsh, vector(complex(0.5, 0.5), complex(0.5, 0.0 - 0.5))), true)
+
+    weight = runtimeAmplitude(Runtime)
+    input = vector(complex(weight, 0.0), complex(0.0, 0.8))
+    output = matvec(hadamard(), input)
+    check("runtime amplitudes pass through complex matrix multiplication",
+          closeVector(output, vector(complex(weight * invSqrtTwo(), 0.8 * invSqrtTwo()),
+                                     complex(weight * invSqrtTwo(), (0.0 - 0.8) * invSqrtTwo()))), true)
+    attenuated = map(input) do amplitude { amplitude * complex(weight, 0.0) }
+    check("array callback captures a runtime scalar",
+          closeVector(attenuated, vector(complex(0.36, 0.0), complex(0.0, 0.48))), true)
+    check("native array operations evaluate the producer once", evaluations(Runtime), 1)
+    check("unitary evolution preserves the complex inner product",
+          closeComplex(inner(output, output), complex(1.0, 0.0)), true)
+
+    state = bell()
+    h = complex(invSqrtTwo(), 0.0)
+    z = complex(0.0, 0.0)
+    check("Bell preparation has the expected signed amplitudes", closeVector(state, vector(h, z, z, h)), true)
+    check("Bell state has unit norm", closeComplex(inner(state, state), complex(1.0, 0.0)), true)
+    check("Bell outcomes are correlated with equal probabilities",
+          closeProbabilities(probabilities(state), vector(0.5, 0.0, 0.0, 0.5)), true)
+    check("Bell has perfect Z correlation",
+          closeComplex(expectation(state, kron(pauliZ(), pauliZ())), complex(1.0, 0.0)), true)
+    check("Bell has perfect X correlation",
+          closeComplex(expectation(state, kron(pauliX(), pauliX())), complex(1.0, 0.0)), true)
+    check("Bell's left subsystem has zero local Z expectation",
+          closeComplex(expectation(state, leftGate(pauliZ())), complex(0.0, 0.0)), true)
+    witness = chsh(state)
+    check("Bell correlations reach the quantum CHSH value",
+          closeComplex(witness, complex(4.0 * invSqrtTwo(), 0.0)), true)
+    check("Bell CHSH witness exceeds the classical bound", witness.re > 2.0, true)
+}

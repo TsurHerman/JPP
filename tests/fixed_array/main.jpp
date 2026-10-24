@@ -1,0 +1,66 @@
+using Base
+using Base.FixedArray
+
+Trace = zig{ struct { pub var order: i64 = 0; } }
+
+record(S::type, x::int64)::int64 = zig{
+    blk: { S.order = S.order * 10 + x; break :blk x; }
+}
+seen(S::type)::int64 = zig{ S.order }
+reset(S::type)::nothing = zig{ { S.order = 0; } }
+runtimeBias()::int64 = zig{ 7 }
+empty() = zig{ [0]i64{} }
+emptyRows() = zig{ [0][3]i64{} }
+emptyColumns() = zig{ [2][0]i64{ .{}, .{} } }
+same(a, b)::bool = zig{ std.meta.eql(a, b) }
+asFloat(x::int64)::float64 = zig{ @floatFromInt(x) }
+
+main() = {
+    xs = vector(record(Trace, 1), record(Trace, 2), record(Trace, 3))
+    check("constructor preserves source evaluation order once", seen(Trace), 123)
+    check("fixed array length", length(xs), 3)
+    check("fixed array element type", elementType(xs), int64)
+    check("zero based indexing", at(xs, 1), 2)
+
+    reset(Trace)
+    bias = runtimeBias()
+    mapped = map(xs) do x { record(Trace, x) + bias }
+    check("map retains runtime capture and values", same(mapped, vector(8, 9, 10)), true)
+    check("map calls once in index order", seen(Trace), 123)
+    floats = map(asFloat, xs)
+    check("map infers a different result element type", elementType(floats), float64)
+    check("map preserves transformed values", same(floats, vector(1.0, 2.0, 3.0)), true)
+
+    reset(Trace)
+    paired = zipWith(xs, vector(4, 5, 6)) do x, y { record(Trace, x) + y }
+    check("zip combines corresponding elements", same(paired, vector(5, 7, 9)), true)
+    check("zip calls once in index order", seen(Trace), 123)
+    mixed = zipWith(xs, floats) do x, y { asFloat(x) + y }
+    check("zip may combine distinct element types", same(mixed, vector(2.0, 4.0, 6.0)), true)
+
+    reset(Trace)
+    folded = fold(20, xs) do acc, x { acc - record(Trace, x) }
+    check("fold is a left fold", folded, 14)
+    check("fold calls once in index order", seen(Trace), 123)
+    reset(Trace)
+    emptyFold = fold(42, empty()) do acc, x { acc + record(Trace, x) }
+    check("empty fold returns its seed", emptyFold, 42)
+    check("empty fold never invokes its callback", seen(Trace), 0)
+
+    reset(Trace)
+    expanded = flatMap(xs) do x { value = record(Trace, x); vector(value, value + bias) }
+    check("flatMap concatenates in input order", same(expanded, vector(1, 8, 2, 9, 3, 10)), true)
+    check("flatMap calls once in index order", seen(Trace), 123)
+    reset(Trace)
+    removed = flatMap(xs) do x { _ = record(Trace, x); empty() }
+    check("flatMap admits empty result rows", length(removed), 0)
+    check("empty result rows retain callback effects", seen(Trace), 123)
+
+    matrix = vector(vector(1, 2, 3), vector(4, 5, 6))
+    transposed = transpose(matrix)
+    check("transpose permutes rectangular storage", same(transposed, vector(vector(1, 4), vector(2, 5), vector(3, 6))), true)
+    check("transpose twice restores shape and values", same(transpose(transposed), matrix), true)
+    check("transpose preserves empty row dimension", length(transpose(emptyRows())), 3)
+    check("transpose empty rows produces empty columns", length(at(transpose(emptyRows()), 0)), 0)
+    check("transpose preserves empty column dimension", length(transpose(emptyColumns())), 0)
+}

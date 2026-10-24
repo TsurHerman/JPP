@@ -1,0 +1,79 @@
+using Base.Arithmetic
+using Base.FixedArray
+using Base.Complex
+using Base.LinearAlgebra
+
+export ket0, ket1, ket00, ket01, ket10, ket11, plus, minus
+export identityGate, hadamard, pauliX, pauliZ, phaseS, cnot
+export leftGate, rightGate, bell, probabilities, expectation, chsh, invSqrtTwo
+
+# Column vectors; the left tensor factor is the more significant bit.
+# Two-qubit amplitudes are ordered |00>, |01>, |10>, |11>.
+invSqrtTwo()::float64 = zig{ @sqrt(@as(f64, 0.5)) }
+
+ket0() = vector(complex(1.0, 0.0), complex(0.0, 0.0))
+ket1() = vector(complex(0.0, 0.0), complex(1.0, 0.0))
+ket00() = tensor(ket0(), ket0())
+ket01() = tensor(ket0(), ket1())
+ket10() = tensor(ket1(), ket0())
+ket11() = tensor(ket1(), ket1())
+
+plus() = vector(complex(invSqrtTwo(), 0.0), complex(invSqrtTwo(), 0.0))
+minus() = vector(complex(invSqrtTwo(), 0.0), complex(0.0 - invSqrtTwo(), 0.0))
+
+identityGate() = {
+    z = complex(0.0, 0.0)
+    o = complex(1.0, 0.0)
+    vector(vector(o, z), vector(z, o))
+}
+
+hadamard() = {
+    h = complex(invSqrtTwo(), 0.0)
+    n = complex(0.0 - invSqrtTwo(), 0.0)
+    vector(vector(h, h), vector(h, n))
+}
+
+pauliX() = {
+    z = complex(0.0, 0.0)
+    o = complex(1.0, 0.0)
+    vector(vector(z, o), vector(o, z))
+}
+
+pauliZ() = {
+    z = complex(0.0, 0.0)
+    vector(vector(complex(1.0, 0.0), z), vector(z, complex(0.0 - 1.0, 0.0)))
+}
+
+phaseS() = {
+    z = complex(0.0, 0.0)
+    vector(vector(complex(1.0, 0.0), z), vector(z, complex(0.0, 1.0)))
+}
+
+# Control is the left bit; target is the right bit.
+cnot() = {
+    z = complex(0.0, 0.0)
+    o = complex(1.0, 0.0)
+    vector(vector(o, z, z, z), vector(z, o, z, z),
+           vector(z, z, z, o), vector(z, z, o, z))
+}
+
+leftGate(gate) = kron(gate, identityGate())
+rightGate(gate) = kron(identityGate(), gate)
+
+bell() = matvec(cnot(), matvec(leftGate(hadamard()), ket00()))
+probabilities(state) = map(normSquared, state)
+expectation(state, observable) = inner(state, matvec(observable, state))
+
+# Four measurement correlations, without sampling or a measurement collapse.
+chsh(state) = {
+    a0 = pauliZ()
+    a1 = pauliX()
+    factor = complex(invSqrtTwo(), 0.0)
+    b0 = scale(add(pauliZ(), pauliX()), factor)
+    b1 = scale(subtract(pauliZ(), pauliX()), factor)
+    e00 = expectation(state, kron(a0, b0))
+    e01 = expectation(state, kron(a0, b1))
+    e10 = expectation(state, kron(a1, b0))
+    e11 = expectation(state, kron(a1, b1))
+    e00 + e01 + e10 - e11
+}

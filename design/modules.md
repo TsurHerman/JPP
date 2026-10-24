@@ -26,8 +26,11 @@ empty dependency declaration. Local method bodies remain the file's authored
 contribution. No wrapper methods or synthetic fallback bodies are needed.
 
 The bundled library has a namespace: Base/Arithmetic.jpp is Base.Arithmetic;
-Base/Base.jpp is the facade used by `using Base`. That facade imports Base.*
-and selects arithmetic, Any/order, Tuple utilities and check. No import is
+Base/Base.jpp is the facade used by `using Base`. That facade explicitly imports
+the foundation leaves and selects arithmetic, Any/order, Tuple utilities and check.
+Numerical and reflection libraries are separate explicit imports; new sibling
+modules do not silently add operators to Base. `using Base.*` remains available
+when gathering all sibling interfaces is intended. No import is
 hidden. Each program or library declares the foundation it needs; narrow leaf
 imports remain useful for focused interfaces and tests.
 

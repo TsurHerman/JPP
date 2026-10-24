@@ -1,0 +1,71 @@
+using Base
+using Base.Complex
+using Base.FixedArray
+using Base.LinearAlgebra
+
+scalarAt(matrix, row::int64, column::int64) = at(at(matrix, row), column)
+sameType(a::type, b::type)::bool = zig{ a == b }
+
+main() = {
+    a = vector(vector(1.0, 2.0, 3.0), vector(4.0, 5.0, 6.0))
+    b = vector(vector(7.0, 8.0), vector(9.0, 10.0), vector(11.0, 12.0))
+    product = matmul(a, b)
+    check("rectangular product row count", length(product), 2)
+    check("rectangular product column count", length(at(product, 0)), 2)
+    check("rectangular product first row first column", scalarAt(product, 0, 0), 58.0)
+    check("rectangular product first row second column", scalarAt(product, 0, 1), 64.0)
+    check("rectangular product second row first column", scalarAt(product, 1, 0), 139.0)
+    check("rectangular product second row second column", scalarAt(product, 1, 1), 154.0)
+    check("real output retains its scalar type", sameType(elementType(at(product, 0)), float64), true)
+
+    applied = matvec(a, vector(1.0, 2.0, 3.0))
+    check("matrix application first row", at(applied, 0), 14.0)
+    check("matrix application second row", at(applied, 1), 32.0)
+    check("sum uses the element zero", sum(vector(1.0, 2.0, 3.0)), 6.0)
+
+    u = vector(complex(1.0, 1.0), complex(2.0, 0.0 - 1.0))
+    v = vector(complex(3.0, 2.0), complex(0.0 - 1.0, 4.0))
+    bilinear = contract(u, v)
+    hermitian = inner(u, v)
+    check("bilinear contraction real part", bilinear.re, 3.0)
+    check("bilinear contraction imaginary part", bilinear.im, 14.0)
+    check("Hermitian inner product real part", hermitian.re, 0.0 - 1.0)
+    check("Hermitian inner product imaginary part", hermitian.im, 6.0)
+    check("inner product of a vector with itself is real", inner(u, u).im, 0.0)
+    check("inner product of a vector with itself gives its norm squared", inner(u, u).re, 7.0)
+    check("complex scalar norm squared", normSquared(complex(3.0, 4.0)), 25.0)
+    check("complex array retains its element type", sameType(elementType(u), Complex64), true)
+    check("complex sum real part", sum(u).re, 3.0)
+    check("complex sum imaginary part", sum(u).im, 0.0)
+
+    m = vector(
+        vector(complex(1.0, 1.0), complex(2.0, 0.0 - 3.0)),
+        vector(complex(4.0, 5.0), complex(6.0, 0.0))
+    )
+    dagger = adjoint(m)
+    check("adjoint conjugates the diagonal", scalarAt(dagger, 0, 0).im, 0.0 - 1.0)
+    check("adjoint transposes the real component", scalarAt(dagger, 0, 1).re, 4.0)
+    check("adjoint conjugates the transposed component", scalarAt(dagger, 0, 1).im, 0.0 - 5.0)
+    check("adjoint conjugates the other off-diagonal component", scalarAt(dagger, 1, 0).im, 3.0)
+    check("double adjoint restores an imaginary component", scalarAt(adjoint(dagger), 0, 1).im, 0.0 - 3.0)
+    check("real adjoint is transpose", scalarAt(adjoint(a), 2, 1), 6.0)
+
+    tensorValues = tensor(vector(1.0, 2.0), vector(3.0, 4.0, 5.0))
+    check("tensor product length multiplies", length(tensorValues), 6)
+    check("tensor product uses left-major order", at(tensorValues, 2), 5.0)
+    check("tensor product starts the next left element", at(tensorValues, 3), 6.0)
+    check("tensor product last component", at(tensorValues, 5), 10.0)
+
+    k = kron(vector(vector(1.0, 2.0)), vector(vector(3.0), vector(4.0)))
+    check("Kronecker product rows multiply", length(k), 2)
+    check("Kronecker product columns multiply", length(at(k, 0)), 2)
+    check("Kronecker product first row first column", scalarAt(k, 0, 0), 3.0)
+    check("Kronecker product first row second column", scalarAt(k, 0, 1), 6.0)
+    check("Kronecker product second row first column", scalarAt(k, 1, 0), 4.0)
+    check("Kronecker product second row second column", scalarAt(k, 1, 1), 8.0)
+
+    check("matrix scale reaches each scalar", scalarAt(scale(a, 2.0), 1, 2), 12.0)
+    check("matrix addition is elementwise", scalarAt(add(a, a), 0, 2), 6.0)
+    check("matrix subtraction is elementwise", scalarAt(subtract(a, a), 1, 1), 0.0)
+    check("complex matrix scaling requires an explicit complex scalar", scalarAt(scale(m, complex(0.0, 1.0)), 0, 0).re, 0.0 - 1.0)
+}

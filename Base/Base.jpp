@@ -1,3 +1,11 @@
-# The customary Base facade chooses the foundation's public interface.
-using Base.*
+# The foundation is selected explicitly; adding a numerical library must not
+# silently add its operators or callback dependencies to every Base caller.
+using Base.Any
+using Base.Arithmetic
+using Base.Boolean
+using Base.Comparison
+using Base.Equality
+using Base.Function
+using Base.Test
+using Base.Tuple
 export +, -, *, /, div, <, >, &&, ||, ==, isOneOf, Any, Function, <:, len, first, tail, check

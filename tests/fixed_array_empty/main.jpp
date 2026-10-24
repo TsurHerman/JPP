@@ -1,0 +1,3 @@
+using Base.FixedArray
+empty() = zig{ [0]i64{} }
+main() = map(empty()) do x { x }
