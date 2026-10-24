@@ -1,0 +1,6 @@
+using Base.Scope
+
+acquire()::int64 = 7
+release(resource)::int64 = zig{ resource.value }
+resourceId(resource)::int64 = zig{ resource.value }
+main() = withResource(acquire, release) do resource { resourceId(resource) }

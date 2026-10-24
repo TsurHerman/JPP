@@ -403,6 +403,7 @@ pub fn boundType(comptime B: type, comptime name: []const u8) type {
 pub fn construct(comptime sig: []const Slot, comptime Raw: type) ?type {
     comptime {
         @setEvalBranchQuota(1_000_000);
+        rejectBorrowExtraction(Raw);
         const rf = @typeInfo(Raw).@"struct".fields;
         var names: [sig.len * 2][]const u8 = undefined;
         var ts: [sig.len * 2]type = undefined;
@@ -634,6 +635,18 @@ pub fn validateCalls(comptime scope: anytype, comptime owner: []const u8, compti
 }
 
 pub fn declaredValue(comptime scope: anytype, comptime name: []const u8) ?type {
+    return DeclaredValue(scope, name).value;
+}
+
+// Each lexical query has immutable scope/name inputs. Memoize misses as well as
+// hits so fresh signature binders do not rescan every import for every method.
+fn DeclaredValue(comptime scope: anytype, comptime name: []const u8) type {
+    return struct {
+        const value = findDeclaredValue(scope, name);
+    };
+}
+
+fn findDeclaredValue(comptime scope: anytype, comptime name: []const u8) ?type {
     if (builtinType(name)) |T| return Constant(T);
     inline for (scope, 0..) |mod, i| {
         const names = if (i == 0) mod.DECLARED else dispatchUnit(mod).EXPORTED;
@@ -2422,6 +2435,129 @@ pub fn apply(f: anytype, raw: anytype) ApplyRet(@TypeOf(f), @TypeOf(raw)) {
     return directExec(F.captured_context, F.closure_definition.body, closureBodyValues(f, args));
 }
 
+/// A native adapter may read `.value` or derive another branded view with
+/// `reborrow`. Ordinary source projection and splats cannot remove this brand.
+pub fn Borrowed(comptime RegionType: type, comptime PayloadType: type) type {
+    return struct {
+        pub const Region = RegionType;
+        pub const Payload = PayloadType;
+        value: PayloadType,
+    };
+}
+
+pub fn isBorrowed(comptime T: type) bool {
+    if (@typeInfo(T) != .@"struct" or !@hasDecl(T, "Region") or !@hasDecl(T, "Payload")) return false;
+    if (@TypeOf(T.Region) != type or @TypeOf(T.Payload) != type) return false;
+    const fields = @typeInfo(T).@"struct".fields;
+    if (fields.len != 1 or !std.mem.eql(u8, fields[0].name, "value") or
+        fields[0].type != T.Payload or fields[0].is_comptime) return false;
+    return T == Borrowed(T.Region, T.Payload);
+}
+
+fn rejectBorrowExtraction(comptime T: type) void {
+    if (comptime isBorrowed(T)) @compileError("jpp: scoped borrow fields are opaque.");
+}
+
+fn Reborrowed(comptime Parent: type, comptime Payload: type) type {
+    if (!isBorrowed(Parent)) @compileError("jpp: reborrow requires a scoped borrow.");
+    return Borrowed(Parent.Region, Payload);
+}
+
+pub fn reborrow(parent: anytype, value: anytype) Reborrowed(@TypeOf(parent), @TypeOf(value)) {
+    return .{ .value = value };
+}
+
+// Regions are identities of scope specializations, not runtime allocations.
+// Reentrant uses of one specialization consequently share a conservative brand.
+fn ResourceRegion(comptime F: type, comptime Acquire: type, comptime Release: type) type {
+    return struct {
+        const Body = F;
+        const Acquisition = Acquire;
+        const Cleanup = Release;
+    };
+}
+
+fn retainsRegion(comptime T: type, comptime Region: type, comptime seen: []const type) bool {
+    if (isBorrowed(T) and T.Region == Region) return true;
+    for (seen) |previous| if (T == previous) return false;
+    const visited = seen ++ .{T};
+    return switch (@typeInfo(T)) {
+        .@"struct" => |info| blk: {
+            for (info.fields) |field| if (retainsRegion(field.type, Region, visited)) break :blk true;
+            break :blk false;
+        },
+        .@"union" => |info| blk: {
+            for (info.fields) |field| if (retainsRegion(field.type, Region, visited)) break :blk true;
+            break :blk false;
+        },
+        .array => |info| retainsRegion(info.child, Region, visited),
+        .vector => |info| retainsRegion(info.child, Region, visited),
+        .optional => |info| retainsRegion(info.child, Region, visited),
+        .error_union => |info| retainsRegion(info.payload, Region, visited),
+        .pointer => |info| retainsRegion(info.child, Region, visited),
+        else => false,
+    };
+}
+
+fn scopedFiniteErrors(comptime E: type) void {
+    if (@typeInfo(E).error_set == null) @compileError("jpp: scoped resource callbacks require finite error sets.");
+}
+
+fn requireResourceValue(comptime T: type, comptime role: []const u8) void {
+    switch (@typeInfo(T)) {
+        .type, .comptime_int, .comptime_float, .enum_literal, .@"fn", .@"opaque" => @compileError("jpp: scoped resource " ++ role ++ " requires a runtime value."),
+        else => {},
+    }
+}
+
+fn ScopedResource(comptime F: type, comptime Acquire: type, comptime Release: type) type {
+    const Acquired = ApplyRet(Acquire, @TypeOf(.{}));
+    if (@typeInfo(Acquired) == .error_set or Acquired == noreturn)
+        @compileError("jpp: scoped resource acquisition requires an owner or a finite error union containing an owner.");
+    const Owner = if (@typeInfo(Acquired) == .error_union) @typeInfo(Acquired).error_union.payload else Acquired;
+    requireResourceValue(Owner, "acquisition");
+    if (Owner == noreturn) @compileError("jpp: scoped resource acquisition requires an owner.");
+    if (@typeInfo(Acquired) == .error_union) scopedFiniteErrors(@typeInfo(Acquired).error_union.error_set);
+    const Region = ResourceRegion(F, Acquire, Release);
+    const Borrow = Borrowed(Region, Owner);
+    const Args = std.meta.Tuple(&.{Borrow});
+    const Result = ApplyRet(F, Args);
+    requireResourceValue(Result, "callback result");
+    if (retainsRegion(Result, Region, &.{})) @compileError("jpp: scoped borrow escapes its resource scope.");
+    if (ApplyRet(Release, Args) != void) @compileError("jpp: scoped resource release must return void.");
+    if (@typeInfo(Result) == .error_set) scopedFiniteErrors(Result);
+    if (@typeInfo(Result) == .error_union) scopedFiniteErrors(@typeInfo(Result).error_union.error_set);
+    const Return = if (@typeInfo(Acquired) == .error_union) blk: {
+        const Errors = @typeInfo(Acquired).error_union.error_set;
+        break :blk switch (@typeInfo(Result)) {
+            .error_set => Errors || Result,
+            .error_union => |info| (Errors || info.error_set)!info.payload,
+            .noreturn => Errors,
+            else => Errors!Result,
+        };
+    } else Result;
+    return struct {
+        const AcquiredType = Acquired;
+        const BorrowType = Borrow;
+        const ReturnType = Return;
+    };
+}
+
+pub fn ScopedResourceRet(comptime F: type, comptime Acquire: type, comptime Release: type) type {
+    return ScopedResource(F, Acquire, Release).ReturnType;
+}
+
+/// Acquisition failure invokes neither callback nor release. After acquisition,
+/// release runs once on normal completion, including a returned native error.
+/// Arbitrary native adapters remain trusted: this is not general alias analysis.
+pub fn withScopedResource(f: anytype, acquire: anytype, release: anytype) ScopedResourceRet(@TypeOf(f), @TypeOf(acquire), @TypeOf(release)) {
+    const Scope = ScopedResource(@TypeOf(f), @TypeOf(acquire), @TypeOf(release));
+    const owner = if (comptime @typeInfo(Scope.AcquiredType) == .error_union) try apply(acquire, .{}) else apply(acquire, .{});
+    const borrow = Scope.BorrowType{ .value = owner };
+    defer apply(release, .{borrow});
+    return apply(f, .{borrow});
+}
+
 fn applyInfo(comptime target: ValueInfo, comptime Raw: type) ValueInfo {
     const F = target.T;
     if (isBoundWord(F)) return callInfo(F.captured_context, F.word_name, Raw);
@@ -2629,6 +2765,7 @@ fn infoPack(comptime infos: []const ValueInfo) type {
 
 /// Native representation boundary used by the ordinary Tuple library.
 pub fn tupleLen(comptime T: type) i64 {
+    rejectBorrowExtraction(T);
     if (@typeInfo(T) != .@"struct") @compileError("jpp: tuple operation requires positional fields.");
     const fields = @typeInfo(T).@"struct".fields;
     inline for (fields, 0..) |f, i| {
@@ -2667,6 +2804,7 @@ fn expandedEntries(comptime op: Op, comptime B: type, comptime locals: []const V
             if (splat == .none) {
                 entries = entries ++ .{ExpandedEntry{ .source = i, .label = if (op.labels.len == 0) "" else op.labels[i], .info = info }};
             } else {
+                rejectBorrowExtraction(info.T);
                 if (@typeInfo(info.T) != .@"struct") @compileError("jpp: splat requires a statically shaped tuple or record.");
                 for (@typeInfo(info.T).@"struct".fields, 0..) |f, fi| {
                     const positional = positionOf(f.name) != null;
@@ -2699,6 +2837,7 @@ fn argPack(comptime op: Op, comptime B: type, comptime locals: []const ValueInfo
 }
 
 fn projectedInfo(comptime parent: ValueInfo, comptime field: []const u8) ValueInfo {
+    rejectBorrowExtraction(parent.T);
     if (parent.T == type and parent.value != null) {
         return staticInfo(memberValue(staticValue(parent), field));
     }
@@ -2715,6 +2854,7 @@ fn projectedInfo(comptime parent: ValueInfo, comptime field: []const u8) ValueIn
 /// Generic native member access. Enum cases use the same operation as public
 /// namespace/type declarations; the returned value keeps its native identity.
 fn Member(comptime owner: anytype, comptime name: []const u8) type {
+    rejectBorrowExtraction(@TypeOf(owner));
     if (@TypeOf(owner) == type) {
         switch (@typeInfo(owner)) {
             .@"struct", .@"union", .@"enum", .@"opaque" => {
@@ -4516,4 +4656,145 @@ test "boolean type demand composes through named and anonymous callables" {
     }, .result = .{ .local = 1 } } };
     const C = Closure(.{Types}, &captured, struct { flag: bool });
     try std.testing.expectEqual(@as(i64, 1), apply(C{ .captures = .{ .flag = flag } }, .{}));
+}
+
+test "scoped resources release once after success or body error but not acquisition error" {
+    const State = struct { trace: u32 = 0, fail_acquire: bool = false, fail_body: bool = false, value: i64 = 23 };
+    const Acquire = struct {
+        pub fn Ret(comptime _: type) type {
+            return error{Unavailable}!*State;
+        }
+        pub fn run(b: anytype) Ret(@TypeOf(b)) {
+            b.state.trace = b.state.trace * 10 + 1;
+            if (b.state.fail_acquire) return error.Unavailable;
+            return b.state;
+        }
+    };
+    const ScopeBody = struct {
+        pub fn Ret(comptime _: type) type {
+            return error{BodyFailed}!i64;
+        }
+        pub fn run(b: anytype) Ret(@TypeOf(b)) {
+            const state = b.borrow.value;
+            state.trace = state.trace * 10 + 2;
+            if (state.fail_body) return error.BodyFailed;
+            return state.value;
+        }
+    };
+    const FailingBody = struct {
+        pub fn Ret(comptime _: type) type {
+            return error{BodyFailed};
+        }
+        pub fn run(b: anytype) error{BodyFailed} {
+            b.borrow.value.trace = b.borrow.value.trace * 10 + 2;
+            return error.BodyFailed;
+        }
+    };
+    const Release = struct {
+        pub fn Ret(comptime _: type) type {
+            return void;
+        }
+        pub fn run(b: anytype) void {
+            b.borrow.value.trace = b.borrow.value.trace * 10 + 3;
+        }
+    };
+    const M = struct {
+        pub const acquire = MultiMethod("acquire", &.{.{ .name = "acquire", .signature = &.{.{ .name = "state", .qual = .bare }}, .body = .{ .ground = Acquire } }});
+        pub const body = MultiMethod("body", &.{.{ .name = "body", .signature = &.{.{ .name = "borrow", .qual = .bare }}, .body = .{ .ground = ScopeBody } }});
+        pub const fail = MultiMethod("fail", &.{.{ .name = "fail", .signature = &.{.{ .name = "borrow", .qual = .bare }}, .body = .{ .ground = FailingBody } }});
+        pub const release = MultiMethod("release", &.{.{ .name = "release", .signature = &.{.{ .name = "borrow", .qual = .bare }}, .body = .{ .ground = Release } }});
+    };
+    const acquire_def = ClosureDef{ .id = "scoped.acquire", .signature = &.{}, .captures = &.{"state"}, .body = .{ .ops = &.{.{ .callee = "acquire", .args = &.{.{ .param = 0 }} }}, .result = .{ .local = 0 } } };
+    const A = Closure(.{M}, &acquire_def, struct { state: *State });
+    const F = BoundWord(.{M}, "body", .{});
+    const R = BoundWord(.{M}, "release", .{});
+    try std.testing.expect(ScopedResourceRet(F, A, R) == error{ Unavailable, BodyFailed }!i64);
+    var state = State{};
+    const acquire = A{ .captures = .{ .state = &state } };
+    try std.testing.expectEqual(@as(i64, 23), try withScopedResource(F{}, acquire, R{}));
+    try std.testing.expectEqual(@as(u32, 123), state.trace);
+    state.trace = 0;
+    state.fail_body = true;
+    try std.testing.expectError(error.BodyFailed, withScopedResource(F{}, acquire, R{}));
+    try std.testing.expectEqual(@as(u32, 123), state.trace);
+    state.trace = 0;
+    state.fail_acquire = true;
+    try std.testing.expectError(error.Unavailable, withScopedResource(F{}, acquire, R{}));
+    try std.testing.expectEqual(@as(u32, 1), state.trace);
+    const Failing = BoundWord(.{M}, "fail", .{});
+    try std.testing.expect(ScopedResourceRet(Failing, A, R) == error{ Unavailable, BodyFailed });
+    state.trace = 0;
+    state.fail_acquire = false;
+    try std.testing.expectEqual(error.BodyFailed, withScopedResource(Failing{}, acquire, R{}));
+    try std.testing.expectEqual(@as(u32, 123), state.trace);
+}
+
+test "scoped borrow authentication and recursive retention preserve independent pointers and outer regions" {
+    const Inner = struct {};
+    const Outer = struct {};
+    const B = Borrowed(Inner, []const i64);
+    const O = Borrowed(Outer, *i64);
+    const Lookalike = struct {
+        pub const Region = Inner;
+        pub const Payload = []const i64;
+        value: []const i64,
+    };
+    const Malformed = struct {
+        pub const Region = 7;
+        pub const Payload = i64;
+    };
+    const InvalidPayload = struct {
+        pub const Region = Inner;
+        pub const Payload = type;
+        comptime value: type = i64,
+    };
+    try std.testing.expect(isBorrowed(B));
+    try std.testing.expect(!isBorrowed(Lookalike));
+    try std.testing.expect(!isBorrowed(Malformed));
+    try std.testing.expect(!isBorrowed(InvalidPayload));
+    try std.testing.expect(!isBorrowed(i64));
+    var value: i64 = 5;
+    const derived = reborrow(B{ .value = &.{ 2, 3 } }, &value);
+    try std.testing.expect(@TypeOf(derived) == Borrowed(Inner, *i64));
+    try std.testing.expectEqual(@as(i64, 5), derived.value.*);
+    const Recursive = struct { next: ?*@This(), retained: ?*B };
+    const Independent = struct { next: ?*@This(), data: []i64 };
+    const Sum = union(enum) { scalar: i64, escaped: B };
+    const def = ClosureDef{ .id = "retained.borrow", .signature = &.{}, .captures = &.{"view"}, .body = .{ .ops = &.{}, .result = .{ .param = 0 } } };
+    const C = Closure(.{}, &def, struct { view: B });
+    try std.testing.expect(comptime retainsRegion(B, Inner, &.{}));
+    try std.testing.expect(comptime retainsRegion(error{Failed}!?[2]B, Inner, &.{}));
+    try std.testing.expect(comptime retainsRegion(Recursive, Inner, &.{}));
+    try std.testing.expect(comptime retainsRegion(Sum, Inner, &.{}));
+    try std.testing.expect(comptime retainsRegion(C, Inner, &.{}));
+    try std.testing.expect(comptime retainsRegion(Borrowed(Outer, B), Inner, &.{}));
+    try std.testing.expect(!comptime retainsRegion(O, Inner, &.{}));
+    try std.testing.expect(!comptime retainsRegion(Independent, Inner, &.{}));
+    try std.testing.expect(!comptime retainsRegion([]i64, Inner, &.{}));
+}
+
+test "scoped resource can return an outer borrow and preserves an infallible result" {
+    const Release = struct {
+        pub fn Ret(comptime _: type) type {
+            return void;
+        }
+        pub fn run(b: anytype) void {
+            b.borrow.value.* += 1;
+        }
+    };
+    const M = struct {
+        pub const release = MultiMethod("release", &.{.{ .name = "release", .signature = &.{.{ .name = "borrow", .qual = .bare }}, .body = .{ .ground = Release } }});
+    };
+    const acquire_def = ClosureDef{ .id = "outer.acquire", .signature = &.{}, .captures = &.{"counter"}, .body = .{ .ops = &.{}, .result = .{ .param = 0 } } };
+    const body_def = ClosureDef{ .id = "outer.body", .signature = &.{.{ .name = "borrow", .qual = .{ .pred = isAny } }}, .captures = &.{"outer"}, .body = .{ .ops = &.{}, .result = .{ .param = 1 } } };
+    const Outer = Borrowed(struct {}, *i64);
+    const A = Closure(.{}, &acquire_def, struct { counter: *usize });
+    const F = Closure(.{}, &body_def, struct { outer: Outer });
+    const R = BoundWord(.{M}, "release", .{});
+    var value: i64 = 9;
+    var releases: usize = 0;
+    const result = withScopedResource(F{ .captures = .{ .outer = .{ .value = &value } } }, A{ .captures = .{ .counter = &releases } }, R{});
+    try std.testing.expect(@TypeOf(result) == Outer);
+    try std.testing.expectEqual(@as(i64, 9), result.value.*);
+    try std.testing.expectEqual(@as(usize, 1), releases);
 }

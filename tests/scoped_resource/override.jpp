@@ -1,0 +1,17 @@
+using Base.Test
+using Base.Scope
+using fixture
+export acquire, release
+
+acquire() = acquireCustom()
+release(resource) = releaseCustom(resource)
+value(result::int64) = result
+value(AcquireError.AcquireFailed) = 0
+
+main() = {
+    reset()
+    result = withResource(acquire, release) do resource { resourceId(resource) }
+    check("acquisition callback retains the caller implementation", value(result), 3)
+    check("release callback retains the caller implementation", trace(), 78)
+    check("caller-selected cleanup still runs exactly once", releases(), 1)
+}

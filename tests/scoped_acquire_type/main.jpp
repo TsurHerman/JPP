@@ -1,0 +1,6 @@
+using Base.Scope
+
+acquire()::type = int64
+release(resource)::nothing = zig{ { _ = resource.value; } }
+read(resource)::int64 = zig{ resource.value }
+main() = withResource(acquire, release) do resource { read(resource) }

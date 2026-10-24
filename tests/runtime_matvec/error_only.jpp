@@ -1,0 +1,22 @@
+using Base
+using algebra
+using storage
+
+export rowResult
+rowResult(row<:Any, x<:Any) = {
+    recordRow()
+    BodyFailed
+}
+status(::nothing) = 0
+status(BodyFailed) = 4
+status(failure::Failure) = 1
+
+main() = {
+    reset()
+    check("an always-failing source row remains a valid policy", status(withInputs(2, 3, 0, 1, 0, 1.0) do a, x {
+        check("pure error callback result propagates", status(withMatvec(a, x) do y { check("failed body cannot consume output", length(y), 0) }), 4)
+        check("always-failing row executes exactly once", rowCalls(), 1)
+        check("pure error body releases its acquired output", releases(), 1)
+    }), 0)
+    check("pure error callback leaves no allocations alive", finishAllocator(), true)
+}

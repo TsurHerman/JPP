@@ -1,0 +1,28 @@
+using Base
+using algebra
+using storage
+
+export acquireOutput, releaseOutput
+acquireOutput(count::int64) = pooledAcquire(count)
+releaseOutput(out) = pooledRelease(out)
+status(::nothing) = 0
+status(failure::Failure) = 1
+
+main() = {
+    reset()
+    check("pool caller runs the same source matvec", status(withInputs(2, 3, 1, 2, 0, 1.0) do a, x {
+        check("first pooled output succeeds", status(withMatvec(a, x) do y { check("first pooled value", at(y, 1), 32.0) }), 0)
+        check("first scope ends its lease", releases(), 1)
+    }), 0)
+    check("pool reacquisition accepts newly allocated runtime input", status(withInputs(2, 3, 1, 2, 0, 2.0) do a, x {
+        check("second pooled output succeeds", status(withMatvec(a, x) do y {
+            check("reacquired buffer first value is recomputed", at(y, 0), 28.0)
+            check("reacquired buffer second value is recomputed", at(y, 1), 64.0)
+        }), 0)
+        check("both leases are released", releases(), 2)
+        check("pool allocation is reused", allocations(), 1)
+        check("a new acquisition reuses the stored allocation", reuses(), 1)
+    }), 0)
+    finishPool()
+    check("pool owner frees its retained allocation without leaks", finishAllocator(), true)
+}

@@ -1,11 +1,15 @@
 # Dispatched cleanup with one scope primitive
 
-Status: VALIDATED native probe, 2026-10-22. `zig build scope-probe` runs
+Status: source scoped resources RUNS, 2026-10-24; native probe VALIDATED,
+2026-10-22. [Source scope cases](../tests/scoped_resource/test.md) and fourteen
+`scoped_*` rejection cases exercise the new boundary; [runtime matvec](../tests/runtime_matvec/test.md)
+applies it to real allocation, affine views and pooling. `zig build scope-probe` runs
 `spike/scopeprobe.zig` against the active `src/jpp.zig`, plus a cleanup-error
 rejection check. It is also part of `zig build probes`. Source callable values now
-RUN via [do blocks](callables.md), added 2026-10-23. A source scope primitive,
-ownership and borrowing rules remain OPEN. This probe does not change
-the compiler or gives ordinary Zig grounds access to caller context.
+RUN via [do blocks](callables.md), added 2026-10-23. Runtime matrix-vector
+multiplication now motivates the source boundary described below. General
+ownership and exclusive borrowing remain OPEN. Neither interface gives ordinary
+Zig grounds ambient access to caller context.
 
 ## The useful split
 
@@ -52,55 +56,83 @@ resolver's responsibility. Keep the full context when constructing actions:
 collapsing it for `use` and reusing that reduced context for `release` would lose
 cleanup-only overrides.
 
-## What a source interface could look like
+## The source step driven by runtime matvec
 
-This is illustrative, NOT a runnable scope API:
+An output vector needs storage whose size is known only at runtime. A row or
+transpose is a different coordinate map onto existing storage, not a new owner.
+Releasing an allocation while such a map remains usable leaves a dangling view.
+Returning a closure that captures the map has the same problem as returning the
+map directly.
 
-```text
-withResource(bufferRequest(1024), checksumJob(seed))
+The bounded next step is `Base.Scope.withResource`: acquisition and release are
+explicit context-carrying callables, and a `do` block consumes a scoped borrow.
+The core receives a zero-argument acquisition callback, so acquisition happens
+inside the scope. Passing the result of a fallible acquisition eagerly would
+instead allow ordinary error dispatch to happen before the scope is entered.
+The request-taking library overload builds that acquisition callback:
 
-use(job::Checksum, buffer::Buffer) = checksum(buffer, job.seed)
+```jpp
+using Base.Scope
+
+withResource(request, acquire, release) do buffer {
+    checksum(buffer)
+}
 ```
 
-The public call can pass a job value carrying its inputs; it need not require a
-closure at every use site. The internal composition would still need delayed
-calls or regions:
+`acquire(request)` produces the resource. After success, the core wraps it in
+`Borrowed(Region, Payload)`, invokes the consumer, and calls `release` with that
+same borrow on ordinary exit. Acquisition failure skips both consumer and
+release. Cleanup must return `nothing`; finite acquisition and consumer error
+sets are preserved in the result. The three callbacks retain their own captured
+dispatch contexts. No additional ambient context enters them from the core.
 
-```text
-withResource(request, job) =
-    withAcquired(acquire(request), job)
+Acquisition must expose a successful runtime payload type, either directly or
+inside a finite error union. A bare error set has no owner type with which to
+specialize the consumer; a type-valued acquisition is not a runtime resource.
+Both are rejected. A consumer may also return a bare finite error set.
+Open `anyerror` acquisition or consumer results are rejected explicitly.
 
-withAcquired(resource, job) =
-    ensure(action() do { release(resource) }) do { use(job, resource) }
+The scheduling primitive enforces exactly one release after successful
+acquisition. The selected release implementation decides whether that means
+freeing memory, returning it to a pool, or ending another resource lease. A
+replacement implementation of the whole `withResource` word is responsible for
+its own behavior; it does not inherit the native primitive's guarantee.
 
-action(f) = f
+### The result must not retain the closing scope
 
-release(buffer::Buffer) = destroy(buffer)
-# A caller's policy module can instead define:
-release(buffer::Buffer) = recycle(buffer)
-```
+The consumer result type is checked recursively for the current region through
+stored aggregates, error-union success payloads, pointers and closure captures.
+A result retaining that region is rejected before execution. A scalar or an
+independent value may return. A borrow belonging to an outer scope may pass
+through an inner scope, provided it contains no dependency on the inner one.
+The rule is region-specific; rejecting every pointer would reject valid results.
 
-`withAcquired` would need explicit error/success methods or another explicit
-error-handling composition. The `do` blocks now provide unevaluated bodies with
-captures, but `ensure` still needs a source control primitive. A plain eager
-`ensure(use(job, resource), release(resource))` cannot work: both arguments would
-run before `ensure` gains control. Nor does a `defer` inside a short registration
-helper attach cleanup to that helper's caller; it runs when the helper exits.
+Raw backing data is opaque to ordinary source projection and splatting. Without
+this restriction, `buffer.value` could discard the region marker and defeat the
+result check. Native view adapters may inspect the backing data; a derived view
+uses `jpp.reborrow(parent, view)` to retain its region. Constructor identity
+authenticates the marker rather than trusting a same-spelled user field.
 
-First-class context-bound callables now preserve lexical validation, private
-declaration homes and dependencies before context capture. Connecting those
-values to the native `ensure` primitive remains separate work; a staged
-block/region alternative is also OPEN. The native host in this probe constructs
-its own actions explicitly, without giving ordinary grounds ambient context.
+Region identity belongs to a scope specialization, not a freshly generated
+runtime token. This can conservatively reject a result when distinct dynamic
+invocations share that specialization. The check inspects possible stored types,
+not runtime control-flow evidence that a particular pointer is null or an error
+branch is taken.
 
-The recommendation is to keep the synchronous exit rule fixed and make the
-actions ordinary dispatch points. Overriding the entire scheduling primitive
-could skip, duplicate or retain cleanup, defeating its guarantee. The same
-primitive could bracket allocation, a lease, a lock, or temporary state, with
-resource-specific methods. Only allocation and a test lease are exercised here;
-thread synchronization and transaction outcome policies are not implemented.
+This is a structural result-boundary rule with trusted native adapters. It does
+not prove absence of aliases stored by native effects, exclusive access, linear
+ownership, or correct behavior of an arbitrary release implementation. Native
+code can erase a marker or leak a raw pointer; such code is outside this promise.
+Source closures still copy captures shallowly. Returning a transferable owner
+needs an explicit consumption and rollback contract; copying an owner struct or
+silently skipping release would not implement it.
 
-## Evidence and limits
+The primitive releases at lexical scope exit. It does not move cleanup to the
+last use, and the isolated Lean probe does not prove this new implementation.
+Panic, process termination, asynchronous cancellation and thread lifetimes remain
+outside the synchronous contract.
+
+## Native probe evidence and limits
 
 The probe exercises real allocations through `std.testing.allocator`, so leaked
 buffers fail tests. It checks acquisition and request production once, cleanup

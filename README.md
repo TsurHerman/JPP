@@ -53,7 +53,8 @@ Status of the major features:
 | value predicates and classifier comparisons in `where`, evaluated from known branch facts | RUNS (log_labels, enum_guard_order, value_guard_variant; guard rejection cases) |
 | native error sets and error unions use the same injected dispatch mechanism | RUNS (error_dispatch; error coverage, open-set and result rejection cases) |
 | exact Boolean patterns and demand-driven Boolean dispatch | RUNS (bool_dispatch, runtime_inner; bool_* rejection cases); runtime scalar guards remain OPEN |
-| fixed-array complex algebra and a two-qubit reference calculation | RUNS (fixed_array, linear_algebra, quantum); runtime tensor storage and ownership remain OPEN |
+| fixed-array complex algebra and a two-qubit reference calculation | RUNS (fixed_array, linear_algebra, quantum); general tensor storage and ownership remain OPEN |
+| runtime-sized matrix-vector multiplication with strided views, scoped allocation and reuse | RUNS (runtime_matvec); native storage adapter, general array ABI and transferred ownership remain OPEN |
 | predicate quals in SLOT position: `x<:Integer` ≡ `x::T where Integer(T)`, same rung | RUNS (where_gate, order_refines) |
 | ambiguity-at-the-call error, export gating | RUNS (negative cases: compile must fail) |
 | declarations distinguish defined values, annotated inputs, fresh binders, and anonymous inputs | RUNS (declaration_names, unused_ground; negative: undeclared_order, unused_input, unused_untyped_ground, unused_anonymous) |
@@ -74,7 +75,7 @@ Status of the major features:
 | repeated type binder = identity; `where T == S` = mutual direct relation; all predicate conjuncts participate in dominance | RUNS (type_bindings, where_gate, gate_conjunction; negative: pointwise_gap) |
 | tiering & hot-swap, symbol-name-as-cache-key, sessions | RATIFIED (soprobe touches the dlsym venue) |
 | memory model, threading, stdlib strategy, tensors, macros, ledger tooling | OPEN (§11) |
-| dispatched resource cleanup backed by Zig `defer` | VALIDATED (`spike/scopeprobe.zig`); source callable values RUN, source scope primitives and ownership contracts remain OPEN |
+| dispatched resource cleanup and opaque scoped borrows with structural result rejection | RUNS (Base.Scope, scoped_resource and scoped_* rejection cases); general ownership contracts remain OPEN |
 | proof-directed mutable views and last-use cleanup insertion | VALIDATED isolated [Lean/native probe](spike/lean_borrows/README.md); caller pooling, non-escape checks and modeled error cleanup; language integration remains OPEN |
 | export-only word declarations, imported re-exports, and lexical call/gate checks | RUNS (declaration_tunnel, reexport_chain, override; undeclared and missing-implementation negatives); typed contracts remain OPEN |
 
@@ -948,6 +949,27 @@ The whole surface reduces to one mechanism:
   does not split enums; inner dispatch and type-valued results retain their normal
   demands. Captures are not a borrow checker or shared mutable function statics.
   See [the complete callable contract](design/callables.md).
+- **Scoped resources (RUNS, 2026-10-24).** Explicit `using Base.Scope`
+  supplies `withResource(acquire, release) do resource { body }`. Acquisition is
+  a zero-argument callable invoked inside the scope. The overload
+  `withResource(request, acquire, release) do resource { body }` delays
+  `acquire(request)` in that same way. Both preserve the callbacks' passing-site
+  contexts. After successful acquisition, the primitive invokes the body with a
+  region-branded borrow and releases that borrow exactly once on ordinary return,
+  including returned errors. Acquisition failure skips body and release. Cleanup
+  must return `nothing`; finite acquisition/body error sets are joined explicitly
+  by the adapter, not by an implicit propagation rule in dispatch.
+
+  The body result must not structurally retain the current scope's region. This
+  includes nested aggregates, pointers, error-union payloads and closure captures.
+  Other regions and independent results are allowed. Raw borrow fields cannot be
+  projected or splatted by source; trusted native adapters access them and retain
+  provenance on derived views with `jpp.reborrow`. Region identity is per scope
+  specialization, so repeated dynamic invocations can be conservatively conflated.
+  This is a checked result boundary, not linear ownership, exclusive borrowing,
+  or a proof about native code storing or erasing aliases. Cleanup is lexical;
+  general transfer, last-use placement, panic unwinding and asynchronous lifetimes
+  remain unbuilt. [Scope contract and limits](design/resource_scopes.md).
 - **Overridable definition operator (RATIFIED direction, 2026-09-18; unbuilt).**
   The eventual `=` word covers both value bindings (`x = expression`) and method
   definitions (`f(x) = body`). The agreed protocol dispatches on the kind of
@@ -1417,6 +1439,12 @@ print/algebra demo):
   and a two-qubit reference supply independent mathematical checks; the
   [development plan](design/workload_driven_algebra.md) records the language
   gaps those experiments expose.
+- [Runtime matrix-vector multiplication](tests/runtime_matvec/test.md) continues
+  with runtime allocation, checked affine views, output reuse and caller-selected
+  pooling. The row contraction remains source code. Its `Base.Scope` boundary
+  rejects results retaining a closing borrow while accepting independent values
+  and outer-region views. Native storage adapters remain trusted; transferred
+  ownership and general exclusive borrowing are separate unresolved contracts.
 - Validated behaviors, from TEXT: exact/bare dispatch, generic methods
   flowing through ground arithmetic per element type, blocks/sequencing,
   literals as typed data, return inference through jpp bodies AND across
@@ -1458,8 +1486,9 @@ print/algebra demo):
 - **Current phase:** workload-driven language development. Tensor mathematics
   and quantum computation are requirements sources. A fixed-array algebra
   experiment exposed the need to test runtime dimensions; the resulting inner
-  product case drove Boolean dispatch into the active language. The
-  [experiment, criticism, and next gaps](design/workload_driven_algebra.md)
+  product case drove Boolean dispatch into the active language. Runtime matvec
+  next exposed scoped allocation and view escape, motivating the scoped-borrow
+  result boundary. The [experiment, criticism, and next gaps](design/workload_driven_algebra.md)
   distinguish runnable libraries from unresolved storage and ownership choices.
   Continue writing the promise catalog (`tests/README.md`) into executable claims. The
   negative-compile harness RUNS (`expect.err` in a case folder:
@@ -1473,8 +1502,9 @@ print/algebra demo):
   collections and IO are the real question, and the answer interacts
   with the memory model below).
 - Memory model (RC+elision vs ownership inference; allocation as a
-  context-dispatched open function is the candidate frame). The next numerical
-  experiment needs runtime-sized output buffers, views and escape cases.
+  context-dispatched open function is the candidate frame). Runtime matrix-vector
+  multiplication now exercises output buffers, strided views, reuse and escape
+  cases through the source scoped-borrow boundary above.
   Reference points: Thorin/MimIR thread an
   explicit machine-state value through effectful ops (`%mem.M`, the
   functional store) — also the frame in which `var` (mutation) must be
@@ -1483,9 +1513,10 @@ print/algebra demo):
   synchronous `ensure(body, cleanup)` primitive using Zig `defer`, with ordinary
   caller-context dispatch for acquisition, body and release. It includes pooling,
   nested/error exits and cleanup overrides. This is deterministic cleanup, not
-  lifetime checking: escaping views remain possible. Callable source bodies now
-  RUN; a source scope primitive and an ownership contract remain OPEN. Native grounds retain their existing
-  context-free boundary.
+  lifetime checking: escaping views remain possible in that older probe. The
+  source scope increment separately checks region-bearing result types and
+  hides backing fields; full ownership contracts remain OPEN. Native grounds
+  retain their existing context-free, trusted boundary.
 - Tensors design remains OPEN. The former `tensors.jpp` sketch is in history;
   [fixed algebra and runtime inner products](design/workload_driven_algebra.md)
   are current workload evidence, not a general tensor implementation. Direction (from

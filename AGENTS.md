@@ -124,6 +124,16 @@ a feature; preserve the ratified semantics unless the task changes them.
   quantum case is a small reference; runtime_inner uses borrowed native slices
   to exercise runtime shape decisions. Neither settles general tensor storage,
   ownership, iteration, promotion or fusion. See design/workload_driven_algebra.md.
+- Scoped resources acquire inside a delayed callback, then invoke the consumer
+  and release once on ordinary/error return; failed acquisition runs neither.
+  Cleanup returns nothing. Keep finite error sets and each callback's captured
+  context. Authenticate Borrowed region wrappers by constructor identity, keep
+  their backing fields opaque to source projection/splats/pack extraction, and
+  preserve regions in native reborrows. Reject current-region results recursively
+  through aggregates, pointers and closure captures; permit independent and outer
+  region results. Scope-specialization identity is conservative, not dynamic
+  generativity. This result-boundary check assumes trusted native adapters and
+  does not establish exclusive access, linear owners, transfer or last-use cleanup.
 - Local `name = expression` bindings are immutable aliases of ANF values.
   Preserve evaluation once and in source order, type identity, and the
   method-wide sequential binding environment. Rebinding and forward uses

@@ -1,6 +1,7 @@
 // Experimental control helpers, deliberately outside the active language.
 // Grounds remain context-free. The host explicitly captures a context in a
-// deferred call; source callable values and their lexical checks are unbuilt.
+// deferred call. Source callables and lexical checks now run; Base.Scope adds
+// a separate source interface with a checked scoped-borrow result boundary.
 const jpp = @import("jpp");
 const std = @import("std");
 

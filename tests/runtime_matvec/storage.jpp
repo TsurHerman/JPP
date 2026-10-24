@@ -1,0 +1,249 @@
+using Base.Scope
+export Layout, Stats, ShapeMismatch, InvalidView, AliasOverlap, BodyFailed, OutOfMemory, Failure
+export withInputs, rows, columns, length, matrix, inputVector, transposeView, prefix, columnView, invalidView, broadcastView
+export compatible, contractFold, mapRowsInto, at, atMatrix, rowIndex
+export acquireOutput, releaseOutput, pooledAcquire, pooledRelease, finishPool
+export reset, finishAllocator, attempts, allocations, releases, reuses, rowCalls, failAllocation, failRow, shouldFailRow, recordRow
+
+Failure = zig{ error{ ShapeMismatch, InvalidView, AliasOverlap, BodyFailed, OutOfMemory } }
+ShapeMismatch = Failure.ShapeMismatch
+InvalidView = Failure.InvalidView
+AliasOverlap = Failure.AliasOverlap
+BodyFailed = Failure.BodyFailed
+OutOfMemory = Failure.OutOfMemory
+
+Stats = zig{ struct {
+    pub var allocator: std.heap.DebugAllocator(.{}) = .init;
+    pub var attempts: i64 = 0;
+    pub var allocations: i64 = 0;
+    pub var releases: i64 = 0;
+    pub var reuses: i64 = 0;
+    pub var rows: i64 = 0;
+    pub var fail_allocate: bool = false;
+    pub var fail_row: i64 = -1;
+    pub var pool: ?[]f64 = null;
+} }
+
+# Native descriptors are fixture representations. Source sees branded, opaque
+# handles; only these trusted leaves unwrap them or derive views.
+Layout = zig{ struct {
+    pub const Vector = struct { data: []f64, offset: usize, len: usize, stride: usize, row: usize = 0 };
+    pub const Matrix = struct { data: []f64, offset: usize, rows: usize, cols: usize, row_stride: usize, col_stride: usize };
+    pub const Inputs = struct { a: []f64, x: []f64, matrix: Matrix, vector: Vector };
+    pub fn last(offset: usize, count: usize, stride: usize) ?usize {
+        if (count == 0) return offset;
+        const product = @mulWithOverflow(count - 1, stride);
+        if (product[1] != 0) return null;
+        const result = @addWithOverflow(offset, product[0]);
+        return if (result[1] == 0) result[0] else null;
+    }
+    pub fn validVector(v: Vector) bool {
+        if (v.len == 0) return v.offset <= v.data.len;
+        const end = last(v.offset, v.len, v.stride) orelse return false;
+        return end < v.data.len;
+    }
+    pub fn validMatrix(m: Matrix) bool {
+        if (m.rows == 0 or m.cols == 0) return m.offset <= m.data.len;
+        const row_end = last(m.offset, m.rows, m.row_stride) orelse return false;
+        const end = last(row_end, m.cols, m.col_stride) orelse return false;
+        return end < m.data.len;
+    }
+    pub fn span(data: []f64, first: usize, end: usize) [2]usize {
+        return .{ @intFromPtr(data.ptr) + first * @sizeOf(f64), @intFromPtr(data.ptr) + (end + 1) * @sizeOf(f64) };
+    }
+    pub fn vectorSpan(v: Vector) [2]usize {
+        if (v.len == 0) return .{ 0, 0 };
+        return span(v.data, v.offset, last(v.offset, v.len, v.stride).?);
+    }
+    pub fn matrixSpan(m: Matrix) [2]usize {
+        if (m.rows == 0 or m.cols == 0) return .{ 0, 0 };
+        return span(m.data, m.offset, last(last(m.offset, m.rows, m.row_stride).?, m.cols, m.col_stride).?);
+    }
+    pub fn overlaps(a: [2]usize, b: [2]usize) bool { return a[0] < b[1] and b[0] < a[1]; }
+} }
+
+withInputs(f, rowCount::int64, colCount::int64, padding::int64, xStride::int64, offset::int64, xScale::float64) =
+    withResource((; rowCount = rowCount, colCount = colCount, padding = padding, xStride = xStride, offset = offset, xScale = xScale), allocateInputs, releaseInputs) do owner { f(matrix(owner), inputVector(owner)) }
+allocateInputs(request) = allocateInputsNative(request, Layout, Stats)
+allocateInputsNative(request, L::type, C::type) = zig{
+    blk: {
+        const Result = error{OutOfMemory}!L.Inputs;
+        std.debug.assert(request.rowCount >= 0 and request.rowCount <= 1024);
+        std.debug.assert(request.colCount >= 0 and request.colCount <= 1024);
+        std.debug.assert(request.padding >= 0 and request.padding <= 1024);
+        std.debug.assert(request.xStride > 0 and request.xStride <= 1024);
+        std.debug.assert(request.offset >= 0 and request.offset <= 1024);
+        const r: usize = @intCast(request.rowCount);
+        const c: usize = @intCast(request.colCount);
+        const pad: usize = @intCast(request.padding);
+        const stride: usize = @intCast(request.xStride);
+        const offset: usize = @intCast(request.offset);
+        const allocator = C.allocator.allocator();
+        const a = allocator.alloc(f64, offset + r * (c + pad)) catch break :blk @as(Result, error.OutOfMemory);
+        const x = allocator.alloc(f64, c * stride) catch {
+            allocator.free(a);
+            break :blk @as(Result, error.OutOfMemory);
+        };
+        @memset(a, -999.0);
+        @memset(x, -999.0);
+        for (0..r) |i| for (0..c) |j| { a[offset + i * (c + pad) + j] = @floatFromInt(i * c + j + 1); };
+        for (0..c) |j| x[j * stride] = @as(f64, @floatFromInt(j + 1)) * request.xScale;
+        break :blk @as(Result, .{ .a = a, .x = x,
+            .matrix = .{ .data = a, .offset = offset, .rows = r, .cols = c, .row_stride = c + pad, .col_stride = 1 },
+            .vector = .{ .data = x, .offset = 0, .len = c, .stride = stride } });
+    }
+}
+releaseInputs(owner) = releaseInputsNative(owner, Stats)
+releaseInputsNative(owner, C::type)::nothing = zig{ {
+    C.allocator.allocator().free(owner.value.a);
+    C.allocator.allocator().free(owner.value.x);
+} }
+matrix(owner) = zig{ jpp.reborrow(owner, owner.value.matrix) }
+inputVector(owner) = zig{ jpp.reborrow(owner, owner.value.vector) }
+rows(a)::int64 = zig{ @intCast(a.value.rows) }
+columns(a)::int64 = zig{ @intCast(a.value.cols) }
+length(x)::int64 = zig{ @intCast(x.value.len) }
+rowIndex(x)::int64 = zig{ @intCast(x.value.row) }
+compatible(a, x)::bool = zig{ a.value.cols == x.value.len }
+transposeView(a) = zig{ blk: {
+    var view = a.value;
+    std.mem.swap(usize, &view.rows, &view.cols);
+    std.mem.swap(usize, &view.row_stride, &view.col_stride);
+    break :blk jpp.reborrow(a, view);
+} }
+prefix(x, count::int64) = zig{ blk: {
+    var view = x.value;
+    view.len = @intCast(count);
+    break :blk jpp.reborrow(x, view);
+} }
+columnView(a) = columnViewNative(a, Layout)
+columnViewNative(a, L::type) = zig{ blk: {
+    std.debug.assert(L.validMatrix(a.value));
+    std.debug.assert(a.value.rows == 0 or a.value.cols > 0);
+    break :blk jpp.reborrow(a, L.Vector{ .data = a.value.data, .offset = a.value.offset, .len = a.value.rows, .stride = a.value.row_stride });
+} }
+invalidView(a) = zig{ blk: {
+    var view = a.value;
+    view.row_stride = std.math.maxInt(usize);
+    break :blk jpp.reborrow(a, view);
+} }
+broadcastView(x) = zig{ blk: {
+    var view = x.value;
+    view.stride = 0;
+    break :blk jpp.reborrow(x, view);
+} }
+at(x, index::int64)::float64 = atNative(x, index, Layout)
+atNative(x, index::int64, L::type)::float64 = zig{ blk: {
+    std.debug.assert(L.validVector(x.value));
+    std.debug.assert(index >= 0 and @as(u64, @intCast(index)) < x.value.len);
+    break :blk x.value.data[x.value.offset + @as(usize, @intCast(index)) * x.value.stride];
+} }
+atMatrix(a, row::int64, column::int64)::float64 = atMatrixNative(a, row, column, Layout)
+atMatrixNative(a, row::int64, column::int64, L::type)::float64 = zig{ blk: {
+    std.debug.assert(L.validMatrix(a.value));
+    std.debug.assert(row >= 0 and @as(u64, @intCast(row)) < a.value.rows);
+    std.debug.assert(column >= 0 and @as(u64, @intCast(column)) < a.value.cols);
+    break :blk a.value.data[a.value.offset + @as(usize, @intCast(row)) * a.value.row_stride + @as(usize, @intCast(column)) * a.value.col_stride];
+} }
+
+contractFold(f, initial::float64, a, b) = contractFoldNative(f, initial, a, b, Layout)
+contractFoldNative(f, initial::float64, a, b, L::type) = zig{
+    blk: {
+        const Result = error{ ShapeMismatch, InvalidView }!f64;
+        if (!L.validVector(a.value) or !L.validVector(b.value)) break :blk @as(Result, error.InvalidView);
+        if (a.value.len != b.value.len) break :blk @as(Result, error.ShapeMismatch);
+        var total = initial;
+        for (0..a.value.len) |i| {
+            total = jpp.apply(f, .{ total, a.value.data[a.value.offset + i * a.value.stride], b.value.data[b.value.offset + i * b.value.stride] });
+        }
+        break :blk @as(Result, total);
+    }
+}
+
+mapRowsInto(f, out, a, x) = mapRowsIntoNative(f, out, a, x, Layout)
+mapRowsIntoNative(f, out, a, x, L::type) = zig{
+    blk: {
+        const Row = jpp.Borrowed(@TypeOf(a).Region, L.Vector);
+        const R = jpp.ApplyRet(@TypeOf(f), std.meta.Tuple(&.{Row}));
+        const Errors = switch (@typeInfo(R)) { .error_union => |eu| eu.error_set, .error_set => R, else => error{} };
+        const Result = (Errors || error{ ShapeMismatch, InvalidView, AliasOverlap })!void;
+        if (!L.validVector(out.value) or !L.validMatrix(a.value) or !L.validVector(x.value)) break :blk @as(Result, error.InvalidView);
+        if (out.value.len != a.value.rows or a.value.cols != x.value.len) break :blk @as(Result, error.ShapeMismatch);
+        if (out.value.len > 1 and out.value.stride == 0) break :blk @as(Result, error.AliasOverlap);
+        if (L.overlaps(L.vectorSpan(out.value), L.matrixSpan(a.value)) or L.overlaps(L.vectorSpan(out.value), L.vectorSpan(x.value))) break :blk @as(Result, error.AliasOverlap);
+        for (0..a.value.rows) |i| {
+            const offset = if (a.value.cols == 0) a.value.offset else a.value.offset + i * a.value.row_stride;
+            const row = jpp.reborrow(a, L.Vector{ .data = a.value.data, .offset = offset, .len = a.value.cols, .stride = a.value.col_stride, .row = i });
+            const produced = jpp.apply(f, .{row});
+            if (comptime @typeInfo(R) == .error_set) break :blk @as(Result, produced);
+            const value = if (comptime @typeInfo(R) == .error_union) produced catch |err| break :blk @as(Result, err) else produced;
+            out.value.data[out.value.offset + i * out.value.stride] = value;
+        }
+        break :blk @as(Result, {});
+    }
+}
+
+acquireOutput(count::int64) = allocateOutput(count, Layout, Stats)
+allocateOutput(count::int64, L::type, C::type) = zig{ blk: {
+    const Result = error{OutOfMemory}!L.Vector;
+    C.attempts += 1;
+    if (C.fail_allocate) break :blk @as(Result, error.OutOfMemory);
+    const data = C.allocator.allocator().alloc(f64, @intCast(count)) catch break :blk @as(Result, error.OutOfMemory);
+    @memset(data, 0.0);
+    C.allocations += 1;
+    break :blk @as(Result, .{ .data = data, .offset = 0, .len = data.len, .stride = 1 });
+} }
+releaseOutput(out) = releaseOutputNative(out, Stats)
+releaseOutputNative(out, C::type)::nothing = zig{ {
+    C.releases += 1;
+    C.allocator.allocator().free(out.value.data);
+} }
+pooledAcquire(count::int64) = pooledAcquireNative(count, Layout, Stats)
+pooledAcquireNative(count::int64, L::type, C::type) = zig{ blk: {
+    const Result = error{OutOfMemory}!L.Vector;
+    C.attempts += 1;
+    if (C.fail_allocate) break :blk @as(Result, error.OutOfMemory);
+    const size: usize = @intCast(count);
+    if (C.pool) |data| {
+        if (data.len == size) {
+            C.pool = null;
+            C.reuses += 1;
+            @memset(data, 0.0);
+            break :blk @as(Result, .{ .data = data, .offset = 0, .len = data.len, .stride = 1 });
+        }
+    }
+    const data = C.allocator.allocator().alloc(f64, size) catch break :blk @as(Result, error.OutOfMemory);
+    @memset(data, 0.0);
+    C.allocations += 1;
+    break :blk @as(Result, .{ .data = data, .offset = 0, .len = data.len, .stride = 1 });
+} }
+pooledRelease(out) = pooledReleaseNative(out, Stats)
+pooledReleaseNative(out, C::type)::nothing = zig{ {
+    C.releases += 1;
+    if (C.pool) |old| C.allocator.allocator().free(old);
+    C.pool = out.value.data;
+} }
+finishPool() = finishPoolNative(Stats)
+finishPoolNative(C::type)::nothing = zig{ { if (C.pool) |data| C.allocator.allocator().free(data); C.pool = null; } }
+finishAllocator() = finishAllocatorNative(Stats)
+finishAllocatorNative(C::type)::bool = zig{ C.allocator.deinit() == .ok }
+reset() = resetNative(Stats)
+resetNative(C::type)::nothing = zig{ { std.debug.assert(C.pool == null); C.allocator = .init; C.attempts = 0; C.allocations = 0; C.releases = 0; C.reuses = 0; C.rows = 0; C.fail_allocate = false; C.fail_row = -1; } }
+attempts() = attemptsNative(Stats)
+attemptsNative(C::type)::int64 = zig{ C.attempts }
+allocations() = allocationsNative(Stats)
+allocationsNative(C::type)::int64 = zig{ C.allocations }
+releases() = releasesNative(Stats)
+releasesNative(C::type)::int64 = zig{ C.releases }
+reuses() = reusesNative(Stats)
+reusesNative(C::type)::int64 = zig{ C.reuses }
+rowCalls() = rowCallsNative(Stats)
+rowCallsNative(C::type)::int64 = zig{ C.rows }
+failAllocation(value::bool) = failAllocationNative(value, Stats)
+failAllocationNative(value::bool, C::type)::nothing = zig{ C.fail_allocate = value; }
+failRow(index::int64) = failRowNative(index, Stats)
+failRowNative(index::int64, C::type)::nothing = zig{ C.fail_row = index; }
+shouldFailRow(index::int64) = shouldFailRowNative(index, Stats)
+shouldFailRowNative(index::int64, C::type)::bool = zig{ C.fail_row == index }
+recordRow() = recordRowNative(Stats)
+recordRowNative(C::type)::nothing = zig{ C.rows += 1; }

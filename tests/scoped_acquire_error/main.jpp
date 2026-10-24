@@ -1,0 +1,7 @@
+using Base.Scope
+
+Failure = zig{ error{Unavailable} }
+acquire()::Failure = Failure.Unavailable
+release(resource)::nothing = zig{ { _ = resource.value; } }
+read(resource)::int64 = zig{ resource.value }
+main() = withResource(acquire, release) do resource { read(resource) }

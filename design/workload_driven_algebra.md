@@ -1,8 +1,10 @@
 # Developing the language through numerical workloads
 
-Status: RUNS, 2026-10-24. `zig build test demo probes -j4 --summary all` passed
-506/506 build steps and 87/87 machinery/probe tests, including all language cases.
-Runtime output storage, ownership, source type construction and fusion remain OPEN.
+Status: RUNS, 2026-10-24. Runtime matvec passes 68 assertions across three
+programs; source resource scopes pass 30 checks plus fourteen rejection cases.
+`zig build test demo probes -j4 --summary all` passes 540/540 build steps and
+90/90 machinery/probe tests, including all language cases and the demo.
+General ownership, source type construction and fusion remain OPEN.
 
 The destination is useful tensor computation and quantum simulation. It is a
 source of requirements, not a requirement to finish a simulator before improving
@@ -93,6 +95,69 @@ source comparison. Inputs stay alive in their native owner throughout the call.
 The example returns algebraic zero for empty inputs; it does not call an empty
 vector a normalized quantum state.
 
+## The next exposed gap: runtime output, shared views, and cleanup
+
+Matrix-vector multiplication maps an R-by-C matrix and a C-vector to an R-vector.
+The result length depends on runtime input. Fixed arrays cannot represent that
+requirement without specializing the whole program on each shape. Returning a
+native slice is also insufficient: it describes storage but does not state who
+keeps that storage alive or releases it.
+
+The workload has two entry points: `matvecInto(out, A, x)`
+writes into existing storage, and `withMatvec(A, x) do out { ... }` allocates a
+temporary output that the callback consumes. Source callbacks express the row
+contraction. Native leaves provide allocation, checked indexing and traversal.
+Allocation and release remain ordinary context-selected policies.
+
+A matrix view maps coordinates to backing indices:
+
+```
+index(i, j) = offset + i * rowStride + j * columnStride
+```
+
+A row fixes i. A transpose exchanges the axes and their strides. Neither operation
+allocates another matrix. A vector similarly has an offset, length and stride.
+The adapter checks arithmetic overflow and backing bounds, handles empty axes
+without subtracting from zero, and conservatively refuses output/input span
+overlap before writing. This is an explicit fixture policy, not a general proof
+of disjoint mutable borrows.
+
+The criticism of an allocation-only primitive is that cleanup can leave a
+returned row, record or closure pointing at freed storage. The criticism of a
+blanket pointer ban is that it also rejects valid outer-scope views and unrelated
+storage. The refined language step is a **region-specific result boundary**:
+
+- `Base.Scope.withResource` acquires inside a captured callback, supplies an
+  authenticated scoped borrow, and releases once after normal or error return.
+  Failed acquisition runs neither the consumer nor cleanup.
+- Results cannot structurally retain the closing region, including through
+  nested records, error payloads, pointers or closure captures. Outer-region and
+  independent results can pass through.
+- Source cannot project or splat the borrow's raw backing fields. Native view
+  adapters derive views with `jpp.reborrow`, preserving the region.
+- Allocation, computation and release use their explicit callbacks' captured
+  dispatch contexts. The native primitive fixes scheduling, not allocation or
+  pooling policy.
+
+This is a real restriction in the active language and a useful scoped allocation
+API. It is deliberately smaller than a general ownership system. Native adapters
+are trusted not to erase or store aliases beyond their lease. Region identities
+belong to scope specializations rather than unique runtime invocations, which
+can conservatively reject some valid nesting. The full contract is in
+[resource scopes](resource_scopes.md).
+
+An ordinary allocating `matvec(A, x)` that returns an owner still needs a rule for
+consumption, copying, transfer and failure rollback. Simply copying a shallow
+owner struct or suppressing cleanup would leave double-release and use-after-free
+possible. That is the next ownership question exposed by the workload; scoped
+outputs do not answer it by renaming a slice as an owner.
+
+The larger storage adapter also exposed a compiler scalability limit: repeated
+lexical declaration scans for fresh signature inputs exhausted Zig's default
+evaluation budget in an ordinary module. Declaration lookup now caches both
+hits and misses by lexical scope and name, preserving import order and identity.
+This does not change dispatch or raise compiler evaluation quotas.
+
 ## Numerical and execution conventions
 
 The fixed-array experiment uses zero-based, row-major indexing. Matrices act on
@@ -121,14 +186,14 @@ are not dependencies of this implementation.
 |---|---|---|
 | Runtime decisions about shapes | Boolean method selection and explicit error results | Multiple dimension checks and structured diagnostics |
 | Runtime-sized input traversal | Borrowed native slices and callback traversal | A source iteration protocol, including empty collections and early exit |
-| Runtime-sized output storage | Native fixture owns inputs; scalar result needs no buffer | Runtime matrix-vector output with allocation failure, reuse and escape cases |
-| Ownership and views | Native lifetimes only; no language escape proof | Compare scoped buffers and owned return values against the same workload |
+| Runtime-sized output storage | Runtime matvec increment: scoped output allocation and existing-output reuse | A transferable result with explicit failure rollback and consumption |
+| Ownership and views | Region-specific scoped result rejection; opaque source backing fields; checked native affine views | General aliases, exclusive writes, and escaping owned outputs |
 | Source type construction | Complex representation/constructor still use native grounds | Nominal record/type construction without hiding conversion policy |
 | Efficient tensor execution | Eager fixed-array operations are a reference | Measure intermediate storage, then derive a fusion/materialization interface |
 | Useful quantum scaling | Two-qubit dense reference with phase-sensitive tests | Apply a local gate to amplitude pairs selected by a runtime target |
 
-The next storage experiment should force decisions about buffer ownership rather
-than invent them from the fixed-array adapter. It should include a returned
-result, a temporary view, an attempted escaping view, allocation failure and
-caller-selected reuse. The existing resource-scope/Lean probes are evidence to
-consult, not an already implemented jpp ownership system.
+The storage experiment returns independent computed results while rejecting
+borrowed results that depend on its closing scope. A future ownership increment
+must make an allocated output survive that boundary with a clear transfer rule.
+The older resource-scope and Lean probes are evidence to consult, not proofs of
+the new source implementation or a complete jpp ownership system.

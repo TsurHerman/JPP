@@ -1,0 +1,68 @@
+export Owner, AcquireError, BodyError, acquire, acquireInner, acquireFailure, acquireInfallible
+export acquireRequested, request, release, resourceId, touch, failBody, reset, attempts, releases, trace
+export acquireCustom, releaseCustom, staticText
+
+Owner = zig{ struct { id: i64 } }
+AcquireError = zig{ error{AcquireFailed} }
+BodyError = zig{ error{BodyFailed} }
+AcquireResult = zig{ error{AcquireFailed}!jpp.requireType(STATIC, "Owner") }
+BodyResult = zig{ error{BodyFailed}!i64 }
+State = zig{ struct { pub var attempts: i64 = 0; pub var releases: i64 = 0; pub var trace: i64 = 0; } }
+
+reset() = resetState(State)
+resetState(S::type)::nothing = zig{ { S.attempts = 0; S.releases = 0; S.trace = 0; } }
+attempts() = readAttempts(State)
+readAttempts(S::type)::int64 = zig{ S.attempts }
+releases() = readReleases(State)
+readReleases(S::type)::int64 = zig{ S.releases }
+trace() = readTrace(State)
+readTrace(S::type)::int64 = zig{ S.trace }
+
+request(id::int64, fail::bool) = (; id = id, fail = fail)
+acquire() = acquireRequested(request(1, false))
+acquireInner() = acquireRequested(request(2, false))
+acquireFailure() = acquireRequested(request(1, true))
+acquireCustom() = acquireRequested(request(3, false))
+acquireRequested(spec) = acquireState(State, spec)
+acquireState(S::type, spec)::AcquireResult = zig{
+    blk: {
+        S.attempts += 1;
+        S.trace = S.trace * 10 + (if (spec.fail) @as(i64, 9) else if (spec.id == 1) @as(i64, 1) else if (spec.id == 2) @as(i64, 4) else @as(i64, 7));
+        if (spec.fail) break :blk error.AcquireFailed;
+        break :blk .{ .id = spec.id };
+    }
+}
+acquireInfallible()::Owner = zig{ .{ .id = 1 } }
+
+# These are trusted native leaves; source consumers cannot project .value.
+resourceId(resource)::int64 = zig{ resource.value.id }
+touch(resource) = touchState(State, resource)
+touchState(S::type, resource)::int64 = zig{
+    blk: {
+        S.trace = S.trace * 10 + (if (resource.value.id == 1) @as(i64, 2) else @as(i64, 5));
+        break :blk resource.value.id;
+    }
+}
+release(resource) = releaseState(State, resource)
+releaseState(S::type, resource)::nothing = zig{
+    {
+        S.releases += 1;
+        S.trace = S.trace * 10 + (if (resource.value.id == 1) @as(i64, 3) else @as(i64, 6));
+    }
+}
+releaseCustom(resource) = releaseCustomState(State, resource)
+releaseCustomState(S::type, resource)::nothing = zig{
+    {
+        _ = resource.value.id;
+        S.releases += 1;
+        S.trace = S.trace * 10 + 8;
+    }
+}
+failBody(resource) = failState(State, resource)
+failState(S::type, resource)::BodyResult = zig{
+    blk: {
+        S.trace = S.trace * 10 + (if (resource.value.id == 1) @as(i64, 2) else @as(i64, 5));
+        break :blk error.BodyFailed;
+    }
+}
+staticText()::string = zig{ "independent storage" }

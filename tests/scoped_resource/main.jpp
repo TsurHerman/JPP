@@ -1,0 +1,93 @@
+using Base
+using Base.Reflection
+using Base.Scope
+using fixture
+
+keep(f) = f
+value(result::int64) = result
+value(AcquireError.AcquireFailed) = 0
+value(BodyError.BodyFailed) = 0
+isAcquireFailure(AcquireError.AcquireFailed) = true
+isAcquireFailure(::int64) = false
+isBodyFailure(BodyError.BodyFailed) = true
+isBodyFailure(AcquireError.AcquireFailed) = false
+isBodyFailure(::int64) = false
+text(result::string) = result
+text(AcquireError.AcquireFailed) = "unexpected failure"
+borrowed(T::type)::bool = zig{ jpp.isBorrowed(T) }
+returnedId(resource<:borrowed) = resourceId(resource)
+returnedId(AcquireError.AcquireFailed) = 0
+runResult(f<:Function) = f()
+runResult(AcquireError.AcquireFailed) = 0
+finiteResult(T::type)::bool = zig{
+    @typeInfo(T) == .error_union and @typeInfo(T).error_union.payload == i64 and @typeInfo(T).error_union.error_set == error{ AcquireFailed, BodyFailed }
+}
+
+main() = {
+    reset()
+    result = withResource(acquire, release) do resource { touch(resource) + 16 }
+    check("scope returns an independent scalar", value(result), 17)
+    check("successful acquisition executes once", attempts(), 1)
+    check("successful scope releases once", releases(), 1)
+    check("cleanup follows the body", trace(), 123)
+
+    reset()
+    failedAcquire = withResource(acquireFailure, release) do resource { touch(resource) }
+    check("acquisition failure stays an ordinary error", isAcquireFailure(failedAcquire), true)
+    check("failed acquisition executes once", attempts(), 1)
+    check("failed acquisition installs no cleanup", releases(), 0)
+    check("failed acquisition skips the body", trace(), 9)
+
+    reset()
+    failedBody = withResource(acquire, release) do resource { failBody(resource) }
+    check("body failure stays an ordinary error", isBodyFailure(failedBody), true)
+    check("body failure still releases once", releases(), 1)
+    check("body failure cleans up after the body", trace(), 123)
+    body = keep() do resource { failBody(resource) }
+    check("scope preserves finite acquisition and body errors", finiteResult(returnType(withResource, (body, acquire, release))), true)
+    check("return-type analysis does not acquire resources", attempts(), 1)
+    check("return-type analysis does not release resources", releases(), 1)
+
+    reset()
+    nestedFailure = withResource(acquire, release) do outer {
+        _ = touch(outer)
+        withResource(acquireInner, release) do inner { failBody(inner) }
+    }
+    check("nested body errors survive both scopes", isBodyFailure(nestedFailure), true)
+    check("nested scopes each release once", releases(), 2)
+    check("nested cleanup reverses acquisition order", trace(), 124563)
+
+    reset()
+    outerResult = withResource(acquire, release) do outer {
+        returned = withResource(acquireInner, release) do inner {
+            _ = touch(inner)
+            outer
+        }
+        returnedId(returned)
+    }
+    check("an outer borrow can return through an inner scope", value(outerResult), 1)
+    check("outer borrow is read before its owner is released", trace(), 14563)
+
+    reset()
+    stable = withResource(acquire, release) do resource {
+        _ = touch(resource)
+        staticText()
+    }
+    check("independent pointer-backed results are permitted", text(stable), "independent storage")
+    check("pointer-backed result does not postpone cleanup", releases(), 1)
+
+    reset()
+    delayed = withResource(acquire, release) do resource {
+        id = resourceId(resource)
+        keep() do { id + 40 }
+    }
+    check("a closure may retain an independent computed scalar", runResult(delayed), 41)
+    check("independent closure result is used after cleanup", releases(), 1)
+
+    reset()
+    requested = withResource(request(2, false), acquireRequested, release) do resource { touch(resource) }
+    check("request overload supplies the acquisition input", value(requested), 2)
+    check("request overload acquires once", attempts(), 1)
+    check("request overload preserves cleanup order", trace(), 456)
+    check("infallible acquisition preserves scalar result type", withResource(acquireInfallible, release) do resource { resourceId(resource) }, 1)
+}

@@ -1,0 +1,4 @@
+Borrow = zig{ jpp.Borrowed(struct {}, i64){ .value = 7 } }
+
+unused() = Borrow.value
+main() = 0

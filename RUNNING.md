@@ -81,6 +81,13 @@ zig run tests/.gen/runtime_inner/run.zig
 
 Runtime vector lengths select ordinary true/false methods: compute the inner
 product or return ShapeMismatch. This example motivated Boolean dispatch.
+[Runtime matrix-vector multiplication](tests/runtime_matvec/test.md) continues
+with allocated outputs, strided/transpose views, existing-output reuse and a
+caller-selected pool. Run it by replacing `runtime_inner` with `runtime_matvec`
+in those commands. Its `Base.Scope.withResource` boundary releases once and
+rejects results retaining the closing borrow. [Scoped resources](tests/scoped_resource/test.md)
+and the `scoped_*` rejection cases isolate that language promise. General
+ownership transfer and exclusive borrowing remain unbuilt.
 [Fixed-array linear algebra](tests/linear_algebra/test.md) and
 [the two-qubit reference](tests/quantum/test.md) provide additional mathematical
 tests, including complex interference and CHSH. Replace `runtime_inner` in the
@@ -148,7 +155,7 @@ pack syntax, and module paths; they do not reach Zig compilation.
 | `src/jppc.zig` | the transpiler: lexer -> parser -> ANF -> data-literal printer -> module graph -> driver; parsing/normalization stay file-local, dispatch stays in jpp.zig |
 | `src/ast.zig` | the ratified three-layer AST model (Expr/Method/FlatBody); jppc does not consume it yet — acknowledged debt |
 | `tests/` | the language cases: each folder a tree; programs are root modules that define `main` (see `tests/README.md`) |
-| `Base/` | the jpp library namespace — foundation plus explicit Reflection, FixedArray, Complex and LinearAlgebra modules; source modules can shadow matching bundled paths. Explicit `using Base.Zig` exposes native namespaces/types/constants; native calls still use `zig{}`. |
+| `Base/` | the jpp library namespace — foundation plus explicit Scope, Reflection, FixedArray, Complex and LinearAlgebra modules; source modules can shadow matching bundled paths. Explicit `using Base.Zig` exposes native namespaces/types/constants; native calls still use `zig{}`. |
 | `design/` | rewritten design notebook: modules, packs, contracts, type families, numerics, binary artifacts and implementation sequence |
 | `editors/vscode/` | JPP TextMate grammar, VS Code/Cursor extension, and local HTML renderer; optional Node tooling |
 | `tests/README.md` | the promise catalog and suite conventions (machinery tests live inline in `src/jpp.zig`) |

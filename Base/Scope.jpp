@@ -1,0 +1,12 @@
+# Synchronous cleanup with structural rejection of current-region result borrows.
+# Acquisition, body, and release retain their own captured dispatch contexts.
+export withResource
+
+withResource(f, acquire, release) = zig{ jpp.withScopedResource(f, acquire, release) }
+
+action(f) = f
+withResource(f, request, acquire, release) = withResource(
+    f,
+    action() do { acquire(request) },
+    release
+)

@@ -160,6 +160,28 @@ construction, empty inference, callback-array and accumulator-type constraints.
 and implicit promotion. `quantum` checks basis ordering, phase, Bell correlations
 and CHSH. These references do not define general tensor storage or ownership.
 
+`scoped_resource` connects source do blocks to `Base.Scope.withResource`.
+It checks delayed acquisition, request forwarding, scalar and independent
+pointer-backed results, finite acquisition/body errors, reverse nested cleanup,
+caller-selected callbacks, and an outer borrow returned through an inner scope.
+`scoped_escape`, `scoped_nested_escape`, `scoped_closure_escape`,
+`scoped_error_escape` and `scoped_reborrow_escape` reject current-region result
+dependencies. `scoped_projection`, `scoped_splat`, `scoped_static_projection`
+and `scoped_tuple_extraction` prevent source extraction of raw borrow fields,
+including unused static member paths and ordinary tuple helpers.
+`scoped_cleanup_result` rejects non-void release callbacks.
+`scoped_acquire_error` and `scoped_acquire_type` require a possible runtime owner;
+`scoped_acquire_anyerror` and `scoped_body_anyerror` require finite error sets.
+These are structural result-boundary checks with trusted native adapters, not
+general alias analysis or linear ownership.
+
+[Runtime matvec](runtime_matvec/test.md) drives that scope boundary with real
+allocation and source row contractions. It exercises runtime rectangular shapes,
+offset/strided/transposed views, empty axes, output reuse, shape and alias
+rejection before writes, acquisition/body errors, caller-selected pooling and
+allocator leak checks. The fixture's native view checks do not choose a general
+array ABI, prove arbitrary disjoint strides, or establish transferable owners.
+
 ## Promise catalog and coverage
 
 | # | Promise (README ref) | Covered today | Boundary tests to write |
@@ -194,7 +216,8 @@ and CHSH. These references do not define general tensor storage or ownership.
 | 28 | Reflection is structured evidence from the actual resolver (§5) | `reflection`, `reflection_pack`; native resolver/reflection tests; ordinary ambiguity tests retain strict errors | complete runtime word branch plans, general AST quotation, external inspection protocol |
 | 29 | Named functions/operators are callable in their passing-site context, with stable canonical identity (§6) | `callable_values`, `callable_identity`; native identity-view tests | general callable equality; module-scope callable construction |
 | 30 | Boolean patterns use the ordinary finite-dispatch resolver, preserve runtime forwarding and join branch results (§4) | `bool_dispatch`, `runtime_inner`; Boolean rejection cases; machinery tests | runtime integer intervals and correlated facts; full reflected branch plans |
-| 31 | Numerical algorithms compose through source callbacks with explicit storage adapters | `fixed_array`, `linear_algebra`, `quantum`, `runtime_inner`; shape/scalar rejection cases | runtime output ownership, source iteration/type construction and tensor fusion |
+| 31 | Numerical algorithms compose through source callbacks with explicit storage adapters | `fixed_array`, `linear_algebra`, `quantum`, `runtime_inner`, `runtime_matvec`; shape/scalar rejection cases | transferable output ownership, source iteration/type construction and tensor fusion |
+| 32 | Scoped resources clean up once and reject current-region borrowed results | `scoped_resource`; `scoped_*` rejection cases; native scope tests | arbitrary native escapes, ownership transfer, dynamic affine permissions, panic/cancellation semantics |
 
 `variant_static` preserves known results from static union arms through helpers,
 named calls and rest forwarding. A returned known tag needs only its selected
@@ -341,13 +364,14 @@ collapse, delegation, and export gating (cross-file fixture:
 `src/mixed_vis_fixture.zig`). A machinery test migrates to a case when
 the surface learns to express its promise.
 
-The [resource-scope experiment](../design/resource_scopes.md) is a native probe
+The original [resource-scope experiment](../design/resource_scopes.md) is a native probe
 under `spike/`, run with `zig build scope-probe` or `zig build probes`. It checks
 dispatched cleanup with Zig defer, errors, nesting and caller overrides, plus a
-compile rejection for fallible cleanup. It does not add source scope syntax or
-claim lifetime safety; an escaping-view test records that limit.
-Source callable values now run independently in `do_blocks`; the probe does not
-yet provide a source `ensure` primitive.
+compile rejection for fallible cleanup. Its raw native callback API still allows
+an escaping slice descriptor. The active source `Base.Scope` library adds branded
+borrows, source field opacity, and recursive current-region result rejection;
+`scoped_resource` and its rejection cases exercise that narrower protection.
+Neither interface claims a general ownership or borrow checker for native code.
 
 ## Injected tables and serialization
 

@@ -75,6 +75,12 @@ no implicit cleanup, error propagation, early return, laziness, or asynchronous
 scheduling. Returning a closure preserves its captured values and context, but
 does not prove that borrowed native resources remain alive.
 
+`Base.Scope.withResource` adds an explicit synchronous boundary for resources
+wrapped as scoped borrows. Its result check follows closure captures as well as
+other stored fields and rejects a closure retaining the closing region. This
+does not change shallow capture semantics or prove lifetimes for raw native
+pointers. See [the scope contract](resource_scopes.md).
+
 ## Named words keep their method families
 
 A declared function or operator used as a body value automatically carries its

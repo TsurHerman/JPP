@@ -1,0 +1,1 @@
+scoped resource acquisition requires an owner or a finite error union containing an owner

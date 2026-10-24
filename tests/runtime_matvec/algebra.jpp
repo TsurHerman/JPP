@@ -1,0 +1,18 @@
+using Base.Any
+using Base.Arithmetic
+using Base.Scope
+using storage
+export withMatvec, matvecInto, contract, rowResult
+
+# Source controls the formula; native leaves only traverse checked views.
+contract(a, b) = contractFold(0.0, a, b) do total, x, y { total + x * y }
+rowResult(row, x) = contract(row, x)
+matvecInto(out, a, x) = mapRowsInto(out, a, x) do row { rowResult(row, x) }
+
+withMatvec(f, a, x) = withMatvec(compatible(a, x), f, a, x)
+withMatvec(false, f<:Any, a<:Any, x<:Any) = ShapeMismatch
+withMatvec(true, f, a, x) = withResource(rows(a), acquireOutput, releaseOutput) do out {
+    consume(matvecInto(out, a, x), f, out)
+}
+consume(::nothing, f, out) = f(out)
+consume(failure::Failure, f<:Any, out<:Any) = failure
