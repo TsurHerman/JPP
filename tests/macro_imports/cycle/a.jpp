@@ -1,7 +1,6 @@
 using cycle.b
 
-@defineMacro(cycleIdentity, cycleIdentitySyntax)
 export cycleIdentity, throughA
 
-cycleIdentitySyntax(expression) = expression
+@cycleIdentity(expression) = expression
 throughA() = @cycleIdentity(21)

@@ -1,0 +1,32 @@
+using Base.Member
+using Base.Test
+using Base.Tuple
+using provider
+
+known = 19
+ordinaryPredicate(value::int64)::bool = zig{ value > 0 }
+guarded(value::int64) where @guardIdentity(ordinaryPredicate(value)) = value
+guarded(::int64) = 0
+
+main() = {
+    check("direct definitions are available before their source position", @later(15), 15)
+    check("direct macro imports retain their exported spelling", @same(7), 7)
+    check("ordinary same-spelled methods remain distinct", same(7), 107)
+    check("ordinary bodies can invoke a later direct macro", fromEarlier(), 31)
+    check("a fixed-arity macro overload selects its one-input method", @choose(9), 9)
+    pair = @choose(3, 4)
+    check("a fixed-arity macro overload selects its two-input method", pair.0, 4)
+    check("overloaded handlers preserve the other operand", pair.1, 3)
+    check("direct macro rests accept an empty input pack", len(@gather()), 0)
+    gathered = @gather(2, 4, 6)
+    check("direct macro rests accept several inputs", len(gathered), 3)
+    check("rest forwarding preserves input order", gathered.2, 6)
+    check("explicit registrations remain available", @explicit(11), 11)
+    check("direct signatures retain return types and predicate where clauses", @qualified(13), 13)
+    check("macro invocations inside ordinary signatures are not definitions", guarded(known), 19)
+    check("ordinary multiline callback signatures remain complete", throughCallback(22), 22)
+    check("direct definitions after multiline callback signatures are discovered", @afterCallback(23), 23)
+    check("direct definitions can expand macros in their where clauses", @guardedDefinition(14), 14)
+}
+
+@later(expression) = expression

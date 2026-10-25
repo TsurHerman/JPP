@@ -1,9 +1,8 @@
 using Base.Syntax
 
-@defineMacro(twiceOnce, twiceOnceSyntax)
 export twiceOnce
 
-twiceOnceSyntax(expression) = {
+@twiceOnce(expression) = {
     temporary = syntaxFreshName("temporary")
     syntaxBlock(
         syntaxBind(temporary, expression),

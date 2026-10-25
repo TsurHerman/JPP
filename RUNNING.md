@@ -54,9 +54,15 @@ or `Base` to use its exported infix syntax; there is no global syntax prelude.
 Independent providers and required-word interfaces declare their own syntax.
 See README §4.
 
-Source macros RUN in the ordinary build pipeline.
-`@defineMacro(name, handler)` registers a source handler whose interface follows
-the exported word; `@name(expression, ...)` passes positional syntax operands.
+Direct source macros RUN. Define a macro with `@name(params) = body`, and export
+`name` to carry
+its interface through `using`. The private implementation remains `@name`;
+ordinary same-spelled runtime methods are independent. `@name(expression, ...)`
+passes positional syntax operands. Direct definitions are discovered anywhere
+at module top level before body parsing, allowing forward references.
+`@macro(name, ordinaryHandler)` explicitly maps a macro to a local ordinary
+handler; this registration and `@defineInfix` remain header-only. `@macro`
+replaces `@defineMacro` without a legacy alias.
 `jppc` emits temporary Zig host sources and stage JSON in `<out_dir>/.macros/`
 before final normalization. It compiles and runs content-addressed host sources
 under `.zig-cache/jpp-macros/`. The build passes its actual Zig executable as the
@@ -66,12 +72,17 @@ context. Zig remains the only build dependency; generated host and transport
 files are disposable build artifacts.
 
 Import `Base.Member` (also exported by `Base`) for expression member syntax such
-as `record.field` or `tuple.0`. Its source macro constructs a core projection
-using `Base.Syntax`. Dotted import paths and decimal literals are independent
-of that import. See [the macro contract](design/macros.md) and the
+as `record.field` or `tuple.0`. Its direct definition
+`@.(receiver, field) = syntaxProject(receiver, field)` constructs a core
+projection using `Base.Syntax`. Dotted import paths and decimal literals are
+independent of that import: `1.25` is one float token, while `pair.0.1` is a
+projection chain. Write `0.25`, not `.25`; `1 . 25` is integer/dot/integer
+syntax. See [the macro contract](design/macros.md) and the
 [`macro_transform`](tests/macro_transform/test.md) and
 [`macro_members`](tests/macro_members/test.md) cases for the interface and
-its validated coverage.
+its regression coverage. `zig build test demo --summary all -j4` passes the
+language suite, including all 24 macro cases and `decimal_lexing`; editor
+`npm test` passes 17 checks.
 
 For a larger runnable example, read [the checkout case study](tests/checkout/test.md):
 

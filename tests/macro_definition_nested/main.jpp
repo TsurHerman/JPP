@@ -1,0 +1,4 @@
+main() = {
+    @hidden(expression) = expression
+    0
+}

@@ -1,5 +1,6 @@
-# Macro declarations require a lexical handler even when unused
+# Explicit macro mappings require a local handler even when unused
 
-The macro registration names a handler that is neither defined nor imported.
-Header validation rejects the declaration even though no body invokes the
-macro. An uncalled registration cannot postpone its missing-handler error.
+The explicit `@macro(name, handler)` mapping names no local ordinary handler
+definition. Validation rejects the declaration even though no body invokes the
+macro. An uncalled registration cannot postpone its missing-handler error;
+an import or export-only requirement would not supply the required definition.

@@ -215,10 +215,10 @@ for (const embedded of [false, true]) {
   test(`macro declarations, operand modes and nested invocations with ${mode}`, () => {
     const source = [
       'using Base.Member',
-      '@defineMacro(., projectMember)',
+      '@macro(., projectMember)',
       '@defineInfix(., 255, left, name)',
       '@defineInfix(join, 10, left, expression)',
-      '@defineMacro(',
+      '@macro(',
       '  second, # handler may follow on the next line',
       '  selectSecond',
       ')',
@@ -227,13 +227,13 @@ for (const embedded of [false, true]) {
       '  saved = @second(@second((1, 2), 3), ordinary(4 + 5))',
       '  saved.field',
       '}',
-      'literal() = "@defineMacro(fake, handler) @second(1, 2)"',
+      'literal() = "@macro(fake, handler) @second(1, 2)"',
       'native() = zig{ @TypeOf(@as(i64, 1)) }',
       'after() = @second(1, 2)',
     ].join('\n');
     const { lines, state } = tokenize(grammar, source);
     has(lines[0], 'Base.Member', 'entity.name.namespace.jpp');
-    has(lines[1], '@defineMacro', 'keyword.control.syntax.jpp');
+    has(lines[1], '@macro', 'keyword.control.syntax.jpp');
     has(lines[1], '.', 'entity.name.function.definition.jpp');
     has(lines[1], 'projectMember', 'entity.name.function.call.jpp');
     has(lines[2], '.', 'entity.name.function.definition.jpp');
@@ -251,12 +251,68 @@ for (const embedded of [false, true]) {
     has(lines[10], 'ordinary', 'meta.macro-call.jpp');
     has(lines[11], 'field', 'variable.other.property.jpp');
     assert.ok(lines[11].every(token => !token.scopes.includes('meta.macro-call.jpp')));
-    has(lines[13], '@defineMacro(fake, handler) @second(1, 2)', 'string.quoted.double.jpp');
+    has(lines[13], '@macro(fake, handler) @second(1, 2)', 'string.quoted.double.jpp');
     assert.ok(lines[13].every(token => !token.scopes.includes('meta.macro-call.jpp')));
     has(lines[14], '@TypeOf', 'meta.embedded.block.zig');
     assert.ok(lines[14].every(token => !token.scopes.includes('meta.macro-call.jpp')));
     has(lines[15], 'after', 'entity.name.function.definition.jpp');
     has(lines[15], '@second', 'entity.name.function.call.jpp');
+    assert.equal(state.depth, 1);
+  });
+
+  test(`direct macro methods and punctuation macro calls with ${mode}`, () => {
+    const source = [
+      '@identity(expression) = expression',
+      'identity(value) = value',
+      '@.(receiver, field) = syntaxProject(receiver, field)',
+      '@+(left, right) = syntaxPack(left, right)',
+      '@collect(',
+      '  first, rest<:Any...',
+      ') = rest',
+      '@typed(expression::T) where T = expression',
+      'main() = {',
+      '  saved = @+(@identity(1), @.((; field = 2), field))',
+      '  ordinary = identity(3)',
+      '}',
+      '@identity(4)',
+      '@.(record, field)',
+      '@defineMacro(identity, handler)',
+      'literal() = "@.(record, field) @+(first, second)"',
+    ].join('\n');
+    const { lines, state } = tokenize(grammar, source);
+    has(lines[0], '@identity', 'entity.name.function.definition.jpp');
+    has(lines[0], 'expression', 'variable.parameter.jpp');
+    has(lines[0], '@identity', 'meta.macro-definition.jpp');
+    has(lines[1], 'identity', 'entity.name.function.definition.jpp');
+    assert.ok(lines[1].every(token => !token.scopes.includes('meta.macro-definition.jpp')));
+    has(lines[2], '@.', 'entity.name.function.definition.jpp');
+    has(lines[2], 'receiver', 'variable.parameter.jpp');
+    has(lines[2], 'field', 'variable.parameter.jpp');
+    has(lines[2], 'syntaxProject', 'entity.name.function.call.jpp');
+    has(lines[3], '@+', 'entity.name.function.definition.jpp');
+    has(lines[3], 'left', 'variable.parameter.jpp');
+    has(lines[4], '@collect', 'entity.name.function.definition.jpp');
+    has(lines[5], 'rest', 'variable.parameter.jpp');
+    has(lines[5], 'Any', 'entity.name.type.predicate.jpp');
+    has(lines[5], '...', 'keyword.operator.spread.jpp');
+    has(lines[7], '@typed', 'entity.name.function.definition.jpp');
+    has(lines[7], 'T', 'entity.name.type.jpp');
+    has(lines[7], 'where', 'keyword.control.where.jpp');
+    for (const macro of ['@+', '@identity', '@.']) {
+      has(lines[9], macro, 'entity.name.function.call.jpp');
+      has(lines[9], macro, 'meta.macro-call.jpp');
+    }
+    has(lines[9], 'field', 'variable.other.property.named.jpp');
+    has(lines[10], 'identity', 'entity.name.function.call.jpp');
+    assert.ok(lines[10].every(token => !token.scopes.includes('meta.macro-call.jpp')));
+    has(lines[12], '@identity', 'entity.name.function.call.jpp');
+    has(lines[13], '@.', 'entity.name.function.call.jpp');
+    for (const line of [lines[12], lines[13]]) {
+      assert.ok(line.every(token => !token.scopes.includes('meta.macro-definition.jpp')));
+    }
+    has(lines[14], '@defineMacro', 'entity.name.function.call.jpp');
+    assert.ok(lines[14].every(token => !token.scopes.includes('keyword.control.syntax.jpp')));
+    has(lines[15], '@.(record, field) @+(first, second)', 'string.quoted.double.jpp');
     assert.equal(state.depth, 1);
   });
 

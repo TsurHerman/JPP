@@ -1,6 +1,5 @@
 using Base.Any
 
-@defineMacro(number, numberSyntax)
-numberSyntax(<:Any) = 7
+@number(<:Any) = 7
 
 main() = @number(1)

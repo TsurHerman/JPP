@@ -1,0 +1,11 @@
+using Base.Test
+using identity_dot
+
+expected()::float64 = zig{ 1.25 }
+
+main() = {
+    check("a decimal receiver ends before its member operator", 1.25.ignored, expected())
+    check("a decimal receiver can precede a numeric selector", 1.25.0, expected())
+    check("a string receiver remains distinct from member punctuation", "text".ignored, "text")
+    check("a string receiver can precede a numeric selector", "text".0, "text")
+}

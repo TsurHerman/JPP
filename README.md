@@ -46,7 +46,7 @@ Status of the major features:
 | predicates DEFINED from predicates (joins/meets), so `where` needs no boolean combinators | RUNS (pred_join) |
 | infix operators are ordinary overridable words: `\|\| && == < > <= >= + - * /`, precedence loosest-first with equality/comparisons at one level | RUNS (pred_join, value_equality, callable_values); operators can also be passed as values |
 | `@defineInfix` declares word syntax with precedence and associativity; exported syntax follows explicit imports | RUNS (binary word cases); each source file has fixed syntax before its bodies are parsed |
-| source macro handlers and imported `Base.Member` dot syntax | RUNS (`macro_*`); [contract](design/macros.md) |
+| direct source macro definitions and imported `Base.Member` dot syntax | RUNS (`macro_*`, `decimal_lexing`); [contract](design/macros.md) |
 | postfix indexing `a[i, j]` calls the ordinary word `[](a, i, j)` | RATIFIED; parser and library methods unbuilt; prefix bracket construction remains OPEN |
 | explicit Base namespace/facade, recursive folder imports, wildcard siblings, and ordered public import-cycle interfaces | RUNS (base_folder, folder_modules, cycle_imports, cycle_folder, cycle_ambiguity, cycle_facade_ambiguity; facade, privacy and same-module ambiguity negatives) |
 | immutable local bindings name ANF values without repeating calls | RUNS (local_bindings, checkout; binding_* frontend rejection cases) |
@@ -301,16 +301,17 @@ syntax; without a macro, a name operand becomes a string argument.
 Name mode allows `left` or `none` association. It rejects `right`, since a
 right-associated infix subtree cannot remain a single literal selector.
 
-The directive configures parsing; `@defineMacro` separately registers expansion.
-It supplies no word declaration, methods or implicit export. Put directives in the
+The directive configures parsing; direct `@name(params) = body` definitions
+or explicit `@macro(name, handler)` mappings separately supply expansion.
+`@defineInfix` supplies no word declaration, methods or implicit export. Put directives in the
 file's header before its first method or module constant; `using` and `export`
 may interleave with them. The module graph collects headers, resolves visible
 syntax through ordinary imports, then parses each file with its fixed table.
 An exported word carries its binary syntax through `using`, re-exports,
 facades, folder aggregation and public import cycles. A private declaration
 stays local. Identical visible declarations coalesce; conflicting precedence
-or associativity or operand mode is an error, including conflicts with imported Base syntax. Import
-order does not choose between conflicting parsing rules. Caller context can
+or associativity or operand mode is an error, including conflicts with imported
+Base syntax. Import order does not choose between conflicting parsing rules. Caller context can
 change the method selected by a resulting call, but cannot reparse a library
 body or introduce binary syntax into that library.
 
@@ -335,12 +336,25 @@ parser syntax. Dotted import paths and decimal literals remain lexical grammar;
 member-expression dots use the imported declaration described below. Assignment
 staging, short-circuit evaluation and postfix indexing remain separate work.
 
-**Source macros and member syntax (RUNS, 2026-10-24).**
-`@defineMacro(name, handler)` registers an ordinary jpp
-handler in the module header. The handler must have a local ordinary definition;
-an import or export-only requirement is insufficient, even if the macro is unused.
-Its exported word carries the registration through
-the same explicit import, facade, reexport and cycle boundaries as infix syntax.
+**Source macros and member syntax (RUNS, 2026-10-25).** Define a macro directly:
+
+```jpp
+export identity
+@identity(expression) = expression
+```
+
+The private implementation keeps the name `@identity`; an ordinary method named
+`identity` is independent. Direct macro definitions are discovered throughout
+module top level before bodies are parsed, so forward macro references work.
+They cannot appear inside bodies. Punctuation names use the same form, including
+`@.(receiver, field) = ...` and `@+(left, right) = ...`.
+
+An explicit `@macro(name, ordinaryHandler)` mapping remains available in the
+module header. The mapped handler must have a local ordinary definition; an
+import or export-only requirement is insufficient, even if the macro is unused.
+This spelling replaces `@defineMacro` without a legacy alias. `@macro` and
+`@defineInfix` remain header-only. A macro's exported word carries its registration
+through the same explicit import, facade, reexport and cycle boundaries as infix syntax.
 `@name(expr, ...)` supplies positional, unevaluated expression handles and requires
 one expression handle back. Nested expansion proceeds from the outside inward;
 dropped operands are not expanded or evaluated.
@@ -364,10 +378,13 @@ quote/splice facilities remain unbuilt. Closure syntax is opaque pass-through.
 The handles adapt the current parser nodes; the intended uniform AST in
 `src/ast.zig` remains unconsumed.
 
-`Base.Member` contains `@defineInfix(., 255, left, name)` and
-`@defineMacro(., memberSyntax)`, with the source body
-`memberSyntax(receiver, field) = syntaxProject(receiver, field)`. Importing
+`Base.Member` contains `@defineInfix(., 255, left, name)` and the direct definition
+`@.(receiver, field) = syntaxProject(receiver, field)`. Importing
 `Base.Member`, `Base`, or a reexported `.` enables `record.field` and `tuple.0`.
+`1.25` remains a single float token without that import. `record.field` and
+`pair.0.1` have separate dot tokens; the latter is a projection chain. There is
+no `.25` float spelling: write `0.25`. `1 . 25` uses the dot operator between two
+integer tokens and is subject to projection semantics, rather than forming a float.
 The core projection operation still validates members, bounds and field opacity.
 See [source macros](design/macros.md) for staging limits, constructors and
 validated regression coverage.
@@ -992,13 +1009,14 @@ The whole surface reduces to one mechanism:
   juxtaposed = curly application (julia's own `f{T}` rule);
   `zig{`/`c{`/`llvm{` = ground atom; otherwise block.
 - **Source macro execution uses the ordinary compiler.** The staged
-  implementation (RUNS) compiles and runs Zig hosts that
+  implementation compiles and runs Zig hosts that
   invoke source handlers through the existing dispatcher, using each macro
   registration's lexical declaration context. Immutable expression handles cross
   the host boundary; the result is expanded before final ANF normalization.
-  `@defineInfix` configures grouping and operand mode, while `@defineMacro`
-  registers transformation. General quotation/splicing and definition-site
-  references remain OPEN; [the implemented contract](design/macros.md) describes
+  `@defineInfix` configures grouping and operand mode; direct `@name` methods or
+  explicit `@macro` mappings supply transformation. Direct definitions RUN.
+  General quotation/splicing
+  and definition-site references remain OPEN; [the implemented contract](design/macros.md) describes
   the narrower constructor interface and fresh-name guarantees.
 - **Parser bootstrap (proposed):** JuliaSyntax.jl could supply a reference
   corpus for shared Julia-like syntax after pre-extracting ground blocks and
@@ -1608,10 +1626,11 @@ print/algebra demo):
   Header discovery resolves exported syntax before body parsing. Standard
   operators are declared in Base and follow the same export/import boundaries;
   the compiler supplies no global operator syntax.
-  Source macros RUN through compiled Zig expansion hosts before final
+  Source macros execute through compiled Zig expansion hosts before final
   normalization. `Base.Member` authors
   dot syntax over core projection, and `Base.Syntax` supplies expression handles
-  and constructors backed by `src/syntax.zig`.
+  and constructors backed by `src/syntax.zig`. The direct-definition surface
+  RUNS, including forward definitions and macro calls in guards.
 - `tests/` — executable language cases replacing the original demo.
   `caller_context` exercises generic arithmetic supplied by the caller;
   `override` and `depth_override` exercise overrides reaching into

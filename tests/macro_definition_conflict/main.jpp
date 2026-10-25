@@ -1,0 +1,5 @@
+@macro(identity, explicitSyntax)
+
+@identity(expression) = expression
+explicitSyntax(expression) = expression
+main() = 0

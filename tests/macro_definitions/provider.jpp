@@ -1,0 +1,26 @@
+using Base.Arithmetic
+using Base.Syntax
+
+@macro(explicit, explicitSyntax)
+export same, choose, gather, fromEarlier, explicit, qualified, guardIdentity, throughCallback, afterCallback, guardedDefinition
+
+fromEarlier() = @same(31)
+same(value) = value + 100
+explicitSyntax(expression) = expression
+SyntaxHandle(T::type)::bool = zig{ @typeInfo(T) == .@"struct" }
+isSyntaxHandle(expression::T) where T = SyntaxHandle(T)
+invoke(callback, value) = callback(value)
+throughCallback(value) = invoke(value) do element
+{
+    element
+}
+
+@afterCallback(expression) = expression
+
+@same(expression) = expression
+@choose(expression) = expression
+@choose(first, second) = syntaxPack(second, first)
+@gather(expressions...) = syntaxPack(expressions...)
+@qualified(expression::T)::T where T <: SyntaxHandle = expression
+@guardIdentity(expression) = expression
+@guardedDefinition(expression) where @guardIdentity(isSyntaxHandle(expression)) = expression

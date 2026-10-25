@@ -19,6 +19,9 @@
       "include": "#macro-declaration"
     },
     {
+      "include": "#macro-definition"
+    },
+    {
       "include": "#method"
     },
     {
@@ -548,7 +551,7 @@
       ]
     },
     "macro-declaration": {
-      "begin": "(@defineMacro)\\b[ \\t]*(\\()",
+      "begin": "(@macro)\\b[ \\t]*(\\()",
       "beginCaptures": {
         "1": {
           "name": "keyword.control.syntax.jpp"
@@ -596,7 +599,7 @@
       ]
     },
     "macro-call": {
-      "begin": "(@[A-Za-z_][A-Za-z_0-9]*)([ \\t]*)(\\()",
+      "begin": "(@(?:[A-Za-z_][A-Za-z_0-9]*|\\.|[!$%&*+/<=>?^|~\\-]+))([ \\t]*)(\\()",
       "beginCaptures": {
         "1": {
           "name": "entity.name.function.call.jpp"
@@ -615,6 +618,53 @@
       "patterns": [
         {
           "include": "#expression"
+        }
+      ]
+    },
+    "macro-definition": {
+      "comment": "Direct macro methods use the same lexical signature roles as ordinary methods; keep @ in their distinct name.",
+      "begin": "(?:^|(?<=;))[ \\t]*(@(?:[A-Za-z_][A-Za-z_0-9]*|\\.|[!$%&*+/<=>?^|~\\-]+))([ \\t]*)(\\()(?=[^()#]*\\)[ \\t]*(?:::|where\\b|(?<![!$%&*+/<=>?^|~\\-])=(?![!$%&*+/<=>?^|~\\-]))|[^()]*$)",
+      "beginCaptures": {
+        "1": {
+          "name": "entity.name.function.definition.jpp"
+        },
+        "3": {
+          "name": "punctuation.section.parameters.begin.jpp"
+        }
+      },
+      "end": "\\)",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.section.parameters.end.jpp"
+        }
+      },
+      "name": "meta.macro-definition.jpp",
+      "patterns": [
+        {
+          "include": "#comment"
+        },
+        {
+          "include": "#annotation"
+        },
+        {
+          "include": "#case-pattern"
+        },
+        {
+          "include": "#builtin-type"
+        },
+        {
+          "match": "\\b_\\b",
+          "name": "variable.language.anonymous.jpp"
+        },
+        {
+          "match": "\\b[A-Za-z_][A-Za-z_0-9]*\\b",
+          "name": "variable.parameter.jpp"
+        },
+        {
+          "include": "#operators"
+        },
+        {
+          "include": "#punctuation"
         }
       ]
     }

@@ -1,7 +1,8 @@
 # Literal selector mode belongs to any declared infix word
 
 An ordinary provider combines `@defineInfix(selectField, 40, left, name)` with
-a macro registration that constructs a projection. Its importer receives both
+a direct `@selectField(receiver, field)` definition that constructs a projection.
+Its importer receives both
 through the exported `selectField` word, without importing `Base.Member`.
 
 The right operand remains a name or numeric selector, even when a local binding

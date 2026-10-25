@@ -1,0 +1,3 @@
+identitySyntax(expression) = expression
+@macro(identity, identitySyntax)
+main() = @identity(1)

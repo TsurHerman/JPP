@@ -1,0 +1,7 @@
+@defineInfix(., 255, left, name)
+export .
+
+@.(receiver, field) = {
+    _ = field
+    receiver
+}

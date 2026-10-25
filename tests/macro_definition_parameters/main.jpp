@@ -1,0 +1,2 @@
+@identity((expression)) = expression
+main() = 0

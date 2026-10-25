@@ -1,7 +1,6 @@
 using Base.Syntax
 
 @defineInfix(selectField, 40, left, name)
-@defineMacro(selectField, selectFieldSyntax)
 export selectField
 
-selectFieldSyntax(receiver, field) = syntaxProject(receiver, field)
+@selectField(receiver, field) = syntaxProject(receiver, field)

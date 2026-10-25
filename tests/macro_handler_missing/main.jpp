@@ -1,2 +1,2 @@
-@defineMacro(unused, noSuchHandler)
+@macro(unused, noSuchHandler)
 main() = 0

@@ -4,7 +4,8 @@ A declarative TextMate grammar for `.jpp` files in VS Code, Cursor, and other
 editors that accept VS Code language extensions. It follows the running syntax
 in `src/jppc.zig`: `#` comments, strings and escapes, numbers, booleans, imports,
 exports, `where`, words/calls, type and predicate annotations, operators,
-`@defineInfix` and `@defineMacro` declarations, `@name(...)` macro calls,
+`@defineInfix` and `@macro` declarations, direct `@name(params) = body` macro
+definitions and `@name(...)` calls,
 projections, packs, and `...` rests/splats. Separate scopes identify method
 declarations, signature inputs, module constants, local binding sites, named
 fields, exact member-path patterns (including enum/error cases), guard calls,
@@ -31,13 +32,18 @@ capture only skips double-quoted strings when counting braces.
 
 Binary declarations color the directive, declared word, numeric precedence and
 `left`/`right`/`none` associativity separately. The optional fourth argument,
-`expression` or `name`, has its own operand-mode scope. Macro declarations color
-the declared symbol and handler reference; nested `@name(expr...)` calls retain
-ordinary expression coloring for their arguments. Custom punctuation words are
-recognized in definitions, exports, calls and expressions.
+`expression` or `name`, has its own operand-mode scope. The canonical macro
+definition, `@name(params) = body`, colors its signature like an ordinary method.
+`@macro(name, handler)` colors a registration's symbol and handler reference.
+Punctuation names work in both definitions and calls, including
+`@.(receiver, field) = syntaxProject(receiver, field)` and `@+(first, second)`.
+The `@` remains part of the highlighted macro name; a runtime word named `name`
+stays separate from `@name`. Nested macro calls retain ordinary expression
+coloring for their arguments. Custom punctuation words are recognized in
+definitions, exports, calls and expressions.
 
 Dot syntax is exported by `Base.Member` and included by `using Base`. The grammar
-colors `@defineInfix(., 255, left, name)`, `@defineMacro(., handler)`, `export .`
+colors `@defineInfix(., 255, left, name)`, `@.(receiver, field) = body`, `export .`
 and member projections without resolving those imports. Identifier infix uses
 keep ordinary name coloring: the grammar does not decide which names have infix
 or macro definitions, check operand modes, or validate declaration conflicts.

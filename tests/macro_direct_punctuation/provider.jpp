@@ -1,0 +1,7 @@
+using Base.Syntax
+@defineInfix(., 255, left, name)
+@defineInfix(+, 20)
+export ., +
+
+@.(receiver, field) = syntaxProject(receiver, field)
+@+(left, right) = syntaxPack(left, right)

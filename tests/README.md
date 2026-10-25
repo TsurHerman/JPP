@@ -99,7 +99,19 @@ helper reexports. `binary_standard_caller` rejects attempts to supply a library'
 syntax through its caller context. Standard binary syntax has no implicit
 global prelude.
 
-Source macros RUN, with all 17 macro cases included in `zig build test`.
+Direct source macros RUN. `macro_definitions` covers forward
+`@name(params) = body` definitions,
+ordinary same-spelled runtime methods, fixed/rest overloads, imports and explicit
+`@macro(name, handler)` mapping, plus return annotations, private signature
+predicates, macro calls in ordinary/direct-definition guards and interface
+discovery after multiline callback signatures. `macro_direct_punctuation`
+covers direct `@.`
+and `@+` definitions/invocations. `macro_definition_nested`,
+`macro_definition_name`, `macro_definition_parameters`, `macro_registration_late`
+and `macro_definition_conflict` reject nested definitions, invalid names or
+signatures, late explicit mappings and incompatible direct/mapped registrations.
+`decimal_lexing` separates decimal tokens from imported dot syntax and checks
+numeric projection chains without treating selectors as decimals.
 `macro_transform` covers raw operands, source handler dispatch, syntax inspection,
 literal/pack/call construction and dropped runtime effects. `macro_hygiene`
 checks fresh bindings, once-only evaluation and explicit caller capture.

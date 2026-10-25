@@ -1,30 +1,51 @@
 # Source macros and imported member syntax
 
-Status: RUNS, 2026-10-24. Validation on a stable snapshot of `eaa04bf` plus
-the macro increment passed `zig build test demo --summary all -j4`: 676/676
-build steps and 64/64 inline tests, including all 17 macro cases and the existing
-language suite. Editor `npm test` also passed all 15 checks. The source cases
-live in `tests/macro_*`, with tree representation checks in `src/syntax.zig`.
+Status: RUNS, 2026-10-25. Validation on an isolated `d168c03` snapshot plus the
+direct-definition increment passed `zig build test demo --summary all -j4`
+with a separate Zig global cache: 690/690 build steps and 64/64 inline tests.
+All 24 macro cases and the three `decimal_lexing` programs passed alongside the
+existing language suite. Editor `npm test` passed all 17 checks. The source
+cases live in `tests/macro_*`, with tree representation checks in `src/syntax.zig`.
 
 ## Registration belongs to the exported interface
 
-A header declaration associates a syntax word with an ordinary source handler:
+Define a macro directly, using the same signature and body forms as methods:
 
 ```jpp
 using Base.Syntax
-@defineMacro(identity, identitySyntax)
 export identity
 
-identitySyntax(expression) = expression
+@identity(expression) = expression
 ```
 
 An importing file can write `@identity(expression)`. The handler receives the
 operand's expression tree before that operand is evaluated and must return one
 expression handle. Returning an integer value is not shorthand for constructing
 integer syntax: use `syntaxInteger(value)` for that result.
-The handler must have an ordinary method definition in the registration's own
-source module. An imported handler or export-only requirement is insufficient.
-This declaration check runs even when no invocation uses the macro.
+
+The implementation keeps its internal name `@identity` and remains private to
+the defining module. An ordinary method `identity(value) = value` is a separate
+runtime word; defining one does not define the other. `export identity` carries
+the macro interface without publishing its private implementation method.
+Multiple direct definitions of one macro use ordinary method dispatch, including
+fixed and rest signatures. Punctuation names work the same way:
+`@.(receiver, field) = ...` and `@+(left, right) = ...` define macros, invoked as
+`@.(record, field)` and `@+(first, second)`. Infix use still requires an imported
+or local `@defineInfix` declaration.
+
+For an explicit association with an existing ordinary handler, write:
+
+```jpp
+@macro(identity, identitySyntax)
+export identity
+
+identitySyntax(expression) = expression
+```
+
+The mapped handler must have an ordinary definition in the registration's own
+source module. An imported handler or export-only requirement is insufficient,
+even when the macro is unused. `@macro` replaces the earlier `@defineMacro`
+spelling; there is no legacy declaration alias.
 
 The registration follows the exported word through explicit `using`, reexports,
 folder facades, aggregates and public import cycles. A private registration
@@ -33,11 +54,14 @@ not make that macro available to the caller. Compatible registrations retain
 their original home; conflicting visible registrations are errors, even when
 no invocation uses them. Import order does not resolve a syntax conflict.
 
-`@defineMacro` and `@defineInfix` are header declarations, placed before methods
-or module constants. Header extraction records names and import relationships;
-it does not execute handlers or arbitrary source calls. A registration does not
-install a runtime method of the same name. Ordinary runtime calls and explicit
-macro invocations remain distinct.
+Direct macro definitions may appear anywhere at module top level, including
+after ordinary methods or `main`. Interface discovery records them before
+parsing bodies, so earlier bodies can invoke later macro definitions. Definitions
+inside bodies are not allowed. The explicit `@macro` and `@defineInfix`
+declarations remain header-only, before methods or module constants.
+Interface discovery records names and import relationships; it does not execute
+handlers or arbitrary source calls. Ordinary runtime calls and macro invocations
+remain distinct.
 
 The first invocation form accepts positional operands only:
 `@name(first, second, ...)`. Here the ellipsis describes additional written
@@ -139,10 +163,9 @@ name and reuse that name:
 
 ```jpp
 using Base.Syntax
-@defineMacro(twiceOnce, twiceOnceSyntax)
 export twiceOnce
 
-twiceOnceSyntax(expression) = {
+@twiceOnce(expression) = {
     temporary = syntaxFreshName("temporary")
     syntaxBlock(
         syntaxBind(temporary, expression),
@@ -166,10 +189,9 @@ insertion remain unbuilt.
 ```jpp
 using Base.Syntax
 @defineInfix(., 255, left, name)
-@defineMacro(., memberSyntax)
 export .
 
-memberSyntax(receiver, field) = syntaxProject(receiver, field)
+@.(receiver, field) = syntaxProject(receiver, field)
 ```
 
 The fourth infix argument is the right-operand mode: `expression` is the
@@ -192,8 +214,12 @@ otherwise identical `name` and `expression` declarations conflict.
 Import `Base.Member`, `Base`, or an interface reexporting `.` to use this syntax.
 The library import does not change dotted module paths in `using`, decimal
 literal tokenization, or the `...` rest/splat token. Those remain lexical or
-header grammar. In particular, `pair.0.1` is a projection chain, while `0.1`
-is a numeric literal.
+header grammar. `1.25` is one float token, whether or not `Base.Member` is
+imported. `record.field` and `pair.0.1` contain separate dot tokens and use the
+visible member syntax; the latter is a projection chain. There is no leading-dot
+float spelling: write `0.25`, not `.25`. Whitespace distinguishes `1 . 25` from
+`1.25`: the former has an integer receiver and an integer selector separated by
+the dot operator, subject to ordinary projection semantics.
 
 The macro only constructs the existing core projection operation. The core
 still validates native members, tuple bounds, static values, field visibility,
@@ -206,6 +232,10 @@ The validated case set records these promises:
 
 | Cases | Promise |
 |---|---|
+| `macro_definitions` | Forward direct definitions, independent ordinary names, fixed/rest overloads, return annotations, private signature predicates and macro calls in guards, interface discovery after multiline callback signatures, imported interfaces and explicit `@macro` mapping. |
+| `macro_direct_punctuation` | Direct definitions and invocations of punctuation macros, including `@.` and `@+`. |
+| `macro_definition_nested`, `macro_definition_name`, `macro_definition_parameters`, `macro_registration_late`, `macro_definition_conflict` | Module-level definition scope, valid names/signatures, header-only explicit registration and incompatible direct/mapped definitions. |
+| `decimal_lexing` | Decimal literals independent of member imports, chained numeric selectors and decimal/string receivers with independent dot syntax. |
 | `macro_transform` | Raw operands, syntax inspection and construction, and dropping a nested macro before its invalid handler result is expanded. |
 | `macro_hygiene`, `macro_hygiene_nested` | Fresh bindings, explicit caller capture and once-only evaluation across separate and nested expansion rounds. |
 | `macro_imports`, `macro_private` | Exported interfaces, declaration homes, reexports/cycles and private registration boundaries. |

@@ -1,7 +1,7 @@
 # Stage dependency discovery includes callback signatures
 
-Both handlers construct and invoke a `do` callback that returns its captured
-input expression. One callback annotates its unused input with a private type
+Both direct macro definitions construct and invoke a `do` callback that returns
+its captured input expression. One callback annotates its unused input with a private type
 alias; the other uses a private predicate. Those names appear only in the
 anonymous signatures, not their bodies.
 

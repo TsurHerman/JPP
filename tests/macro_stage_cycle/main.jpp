@@ -1,4 +1,2 @@
-@defineMacro(loop, loopSyntax)
-
-loopSyntax(expression) = @loop(expression)
+@loop(expression) = @loop(expression)
 main() = @loop(1)

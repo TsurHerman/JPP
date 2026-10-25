@@ -14,7 +14,8 @@
 //         @defineInfix(name, precedence[, associativity[, operandMode]]) declares
 //         infix spelling for ordinary words; exported syntax follows using.
 //         Base declares its operators alongside their ordinary methods.
-//         @defineMacro(name, handler) registers source syntax transformation;
+//         @name(params) = body defines a source macro; @macro(name, handler)
+//         registers a separately named ordinary handler.
 //         @name(expr, ...) and registered infix syntax invoke it before ANF.
 //   params: x (bare) | x::typename (exact) | x::T where T (type var)
 //         | x<:Pred (predicate qual; sugar for x::T + gate, T fresh —
@@ -155,7 +156,13 @@ fn lex(src: []const u8, toks: []Tok) LexError![]Tok {
             ';' => toks[n] = .{ .kind = .semi, .text = ";", .pos = start },
             '@' => {
                 i += 1;
-                while (i < src.len and (std.ascii.isAlphanumeric(src[i]) or src[i] == '_')) i += 1;
+                if (i < src.len and src[i] == '.') {
+                    i += 1;
+                } else if (i < src.len and operatorChar(src[i])) {
+                    while (i < src.len and operatorChar(src[i])) i += 1;
+                } else {
+                    while (i < src.len and (std.ascii.isAlphanumeric(src[i]) or src[i] == '_')) i += 1;
+                }
                 toks[n] = .{ .kind = .directive, .text = src[start..i], .pos = start };
                 n += 1;
                 continue;
@@ -305,6 +312,10 @@ fn validBinaryName(name: []const u8) bool {
     return true;
 }
 
+fn validMacroName(name: []const u8) bool {
+    return validBinaryName(name) and !std.mem.eql(u8, name, "macro") and !std.mem.eql(u8, name, "defineInfix");
+}
+
 const Mod = struct {
     name: []const u8,
     usings: [][]const u8,
@@ -437,12 +448,85 @@ const Parser = struct {
         const directive = try p.expect(.directive);
         _ = try p.expect(.lparen);
         const name = p.next();
-        if (!validBinaryName(name.text)) return bindingError(error.InvalidMacroName, name.text);
+        if (!validMacroName(name.text)) return bindingError(error.InvalidMacroName, name.text);
         _ = try p.expect(.comma);
         const handler = try p.expect(.ident);
         _ = try p.expect(.rparen);
         if (p.peek().kind != .nl and p.peek().kind != .semi and p.peek().kind != .eof) return error.Parse;
         return .{ .name = name.text, .handler = handler.text, .home = home, .source = p.location(directive.pos) };
+    }
+
+    // Recognize a definition's signature without parsing its expressions. This
+    // lets the interface pass discover forward macros before imported syntax is
+    // known, while an ordinary @invocation(...) never registers a definition.
+    fn macroDefinitionAhead(p: *Parser) bool {
+        var i = p.i + 1;
+        if (p.toks[i].kind != .lparen) return false;
+        var depth: usize = 1;
+        i += 1;
+        while (depth != 0) : (i += 1) {
+            switch (p.toks[i].kind) {
+                .eof => return false,
+                .lparen => depth += 1,
+                .rparen => depth -= 1,
+                else => {},
+            }
+        }
+        if (p.toks[i].kind == .dcolon) {
+            i += 1;
+            if (p.toks[i].kind != .ident) return false;
+            i += 1;
+        }
+        if (p.toks[i].kind == .kw_where) {
+            i += 1;
+            while (true) : (i += 1) {
+                switch (p.toks[i].kind) {
+                    .eof, .semi, .kw_using, .kw_export => return false,
+                    .lparen, .lbrace => depth += 1,
+                    .rparen, .rbrace => if (depth == 0) return false else {
+                        depth -= 1;
+                    },
+                    .eq => if (depth == 0) return true,
+                    else => {},
+                }
+            }
+        }
+        return p.toks[i].kind == .eq;
+    }
+
+    fn directMacro(p: *Parser, home: []const u8) !MacroKeyword {
+        const token = p.peek();
+        const name = token.text[1..];
+        if (!validMacroName(name)) return bindingError(error.InvalidMacroName, name);
+        return .{ .name = name, .handler = token.text, .home = home, .source = p.location(token.pos) };
+    }
+
+    const InterfacePosition = enum { start, signature, body_start, body, do_signature };
+
+    fn scanInterfaceToken(p: *Parser, depth: *usize, position: *InterfacePosition) void {
+        const kind = p.next().kind;
+        if (depth.* == 0) {
+            if (kind == .nl or kind == .semi) {
+                if (position.* == .body) position.* = .start;
+            } else if (position.* == .start) {
+                position.* = .signature;
+            } else if (position.* == .signature and kind == .eq) {
+                position.* = .body_start;
+            } else if (position.* == .body_start) {
+                position.* = .body;
+            } else if (position.* == .body and kind == .kw_do) {
+                position.* = .do_signature;
+            } else if (position.* == .do_signature and kind == .lbrace) {
+                position.* = .body;
+            }
+        }
+        switch (kind) {
+            .lparen, .lbrace => depth.* += 1,
+            .rparen, .rbrace => if (depth.* > 0) {
+                depth.* -= 1;
+            },
+            else => {},
+        }
     }
 
     fn parseInterface(p: *Parser, name: []const u8) !Mod {
@@ -452,43 +536,44 @@ const Parser = struct {
         var macros: std.ArrayList(MacroKeyword) = .empty;
         var depth: usize = 0;
         var header = true;
+        var position: InterfacePosition = .start;
         while (p.peek().kind != .eof) {
             switch (p.peek().kind) {
                 .directive => {
-                    if (!std.mem.eql(u8, p.peek().text, "@defineInfix") and !std.mem.eql(u8, p.peek().text, "@defineMacro")) {
-                        if (!header) {
-                            _ = p.next();
-                            continue;
+                    const explicit_macro = std.mem.eql(u8, p.peek().text, "@macro");
+                    if (explicit_macro or std.mem.eql(u8, p.peek().text, "@defineInfix")) {
+                        if (depth != 0 or !header)
+                            return bindingError(error.BinaryKeywordDeclarationScope, "declare syntax in the module header, before methods or constants");
+                        if (explicit_macro) {
+                            _ = try appendMacro(p.a, &macros, try p.parseMacroDeclaration(name), false);
+                        } else _ = try appendBinary(p.a, &keywords, try p.parseBinaryDeclaration());
+                    } else if (p.macroDefinitionAhead()) {
+                        if (depth != 0) return bindingError(error.MacroDefinitionScope, "define macros at module scope");
+                        if (position == .start) {
+                            _ = try appendMacro(p.a, &macros, try p.directMacro(name), false);
+                            header = false;
                         }
-                    }
-                    if (depth != 0 or !header)
-                        return bindingError(error.BinaryKeywordDeclarationScope, "declare binary keywords in the module header, before methods or constants");
-                    if (std.mem.eql(u8, p.peek().text, "@defineMacro")) {
-                        _ = try appendMacro(p.a, &macros, try p.parseMacroDeclaration(name), false);
-                    } else _ = try appendBinary(p.a, &keywords, try p.parseBinaryDeclaration());
+                        p.scanInterfaceToken(&depth, &position);
+                    } else if (header) {
+                        return bindingError(error.UnknownSyntaxDirective, p.peek().text);
+                    } else p.scanInterfaceToken(&depth, &position);
                 },
-                .kw_using => if (depth == 0) {
+                .kw_using => if (depth == 0 and position == .start) {
                     try usings.append(p.a, try p.parseUsing());
                 } else {
-                    _ = p.next();
+                    p.scanInterfaceToken(&depth, &position);
                 },
-                .kw_export => if (depth == 0) {
+                .kw_export => if (depth == 0 and position == .start) {
                     try p.parseExports(&exports);
                 } else {
-                    _ = p.next();
+                    p.scanInterfaceToken(&depth, &position);
                 },
                 .nl, .semi => {
-                    _ = p.next();
+                    p.scanInterfaceToken(&depth, &position);
                 },
                 else => {
                     header = false;
-                    switch (p.next().kind) {
-                        .lparen, .lbrace => depth += 1,
-                        .rparen, .rbrace => if (depth > 0) {
-                            depth -= 1;
-                        },
-                        else => {},
-                    }
+                    p.scanInterfaceToken(&depth, &position);
                 },
             }
         }
@@ -506,9 +591,14 @@ const Parser = struct {
                 .kw_using => try usings.append(p.a, try p.parseUsing()),
                 .kw_export => try p.parseExports(&exports),
                 .directive => {
-                    if (std.mem.eql(u8, p.peek().text, "@defineMacro")) {
+                    if (std.mem.eql(u8, p.peek().text, "@macro")) {
                         _ = try p.parseMacroDeclaration(name);
-                    } else _ = try p.parseBinaryDeclaration();
+                    } else if (std.mem.eql(u8, p.peek().text, "@defineInfix")) {
+                        _ = try p.parseBinaryDeclaration();
+                    } else if (p.macroDefinitionAhead()) {
+                        _ = try p.directMacro(name);
+                        try defs.append(p.a, try p.parseDef());
+                    } else return bindingError(error.UnknownSyntaxDirective, p.peek().text);
                 },
                 .ident, .op, .subtype, .eqeq => {
                     if (p.peek().kind == .ident and p.toks[p.i + 1].kind == .eq) {

@@ -1,4 +1,3 @@
-@defineMacro(identity, rightSyntax)
 export identity
 
-rightSyntax(expression) = expression
+@identity(expression) = expression

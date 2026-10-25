@@ -1,0 +1,9 @@
+using Base.Test
+using provider
+
+main() = {
+    check("direct dot handlers implement imported infix syntax", (; field = 7).field, 7)
+    check("punctuation macro definitions support explicit invocation", @.((; field = 8), field), 8)
+    check("direct plus handlers implement imported infix syntax", (1 + 2).0, 1)
+    check("direct plus invocation preserves both operands", @+(3, 4).1, 4)
+}

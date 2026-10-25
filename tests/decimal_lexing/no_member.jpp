@@ -1,0 +1,11 @@
+using Base.Test
+
+fraction = 1.25
+expected()::float64 = zig{ 1.25 }
+quarter()::float64 = zig{ 0.25 }
+
+main() = {
+    check("fractional literals require no member syntax import", 1.25, expected())
+    check("fractional module constants require no member syntax import", fraction, expected())
+    check("zero-leading fractions remain one token", 0.25, quarter())
+}

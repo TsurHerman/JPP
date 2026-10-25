@@ -1,6 +1,7 @@
 # Macros receive syntax and return syntax
 
-Source-authored ordinary handlers receive unevaluated expression handles.
+Direct `@name(params) = body` definitions receive unevaluated expression handles
+and execute through the ordinary source dispatcher.
 Identity returns an existing handle; choosing the first argument drops a
 second argument's effect. That argument contains a known macro whose handler
 would return an invalid result: expansion must discard the argument before

@@ -1,8 +1,7 @@
 using Base.Any
 using Base.Syntax
 
-@defineMacro(answer, answerSyntax)
 export answer, selectedCode
 
 selectedCode() = 7
-answerSyntax(<:Any) = syntaxInteger(selectedCode())
+@answer(<:Any) = syntaxInteger(selectedCode())

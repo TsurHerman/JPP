@@ -24,16 +24,23 @@ a feature; preserve the ratified semantics unless the task changes them.
   providers and required-word interfaces author their own syntax; a method or
   export-only word declaration does not implicitly make that word infix.
 - Macro registration follows that same exported interface and retains its
-  declaration home. Expand before final ANF with compiled Zig hosts invoking
+  declaration home. Prefer direct `@name(params) = body` definitions; keep their
+  private implementation name `@name` separate from ordinary `name` methods.
+  Discover direct definitions throughout module top level before parsing bodies,
+  preserving forward references. Explicit `@macro(name, ordinaryHandler)` and
+  `@defineInfix` remain header-only; `@defineMacro` is not a legacy alias.
+  Expand before final ANF with compiled Zig hosts invoking
   ordinary jpp handlers in that home's lexical STATIC; do not add a second
   interpreter or execute source while extracting headers. Preserve immutable
   input syntax, fresh generated binding identities and explicit caller capture.
-  Require a local ordinary handler definition even for unused registrations.
+  Require a local ordinary handler for explicit mappings, even when unused.
   Keep signature dependencies, including anonymous callbacks, in expansion
   stages; hidden dynamic jpp calls in raw Zig are not dependency declarations.
   Expand nested macros outside-in and reject unfinished stage/expansion cycles.
-  Base.Member authors dot syntax over core projection; member validation and
-  Borrowed/Managed opacity remain core semantics. Definition-site quotation,
+  Base.Member authors `@.(receiver, field)` over core projection. Preserve
+  lexical decimal tokens independently of member imports: `1.25` is one float,
+  `pair.0.1` a projection chain, and `.25` is not a float spelling. Member
+  validation and Borrowed/Managed opacity remain core semantics. Definition-site quotation,
   generated imports/definitions and editable closure syntax remain unbuilt.
   See design/macros.md for the constructor and staging contract.
 - `src/jpp.zig` owns dispatch, binding, context accumulation, specificity,

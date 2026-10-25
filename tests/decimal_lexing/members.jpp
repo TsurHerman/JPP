@@ -1,0 +1,10 @@
+using Base.Member
+using Base.Test
+
+expected()::float64 = zig{ 2.5 }
+
+main() = {
+    tuple = ((1, 2), (3, 4))
+    check("successive numeric selectors remain separate tokens", tuple.0.1, 2)
+    check("numeric selection preserves a decimal tuple element", (1.25, 2.5).1, expected())
+}

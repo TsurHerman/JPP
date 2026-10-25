@@ -1,15 +1,13 @@
 using Base.Syntax
 
-@defineMacro(throughPrivateType, privateTypeSyntax)
-@defineMacro(throughPrivatePredicate, privatePredicateSyntax)
 export throughPrivateType, throughPrivatePredicate
 
 PrivateKind = SyntaxKind
 PrivateKindType(T::type)::bool = zig{ @typeInfo(T) == .@"enum" }
 invoke(callback, value) = callback(value)
 
-privateTypeSyntax(expression) =
+@throughPrivateType(expression) =
     invoke(syntaxKind(expression)) do kind::PrivateKind { expression }
 
-privatePredicateSyntax(expression) =
+@throughPrivatePredicate(expression) =
     invoke(syntaxKind(expression)) do kind<:PrivateKindType { expression }
