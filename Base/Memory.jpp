@@ -25,8 +25,11 @@ buffer(initializer, T::type, count::int64, allocator::Allocator) = {
     slots = allocateSlots(T, runtimeValue(count), allocator)
     initializeBuffer(slots, mode, initializer)
 }
-view(storage<:Buffer, start::int64, count::int64) =
-    makeSubview(rangeFits(start, count, checkedLength(storage)), storage, start, count)
+view(storage<:Buffer, start::int64, count::int64) = {
+    requested = (; start = start, count = count)
+    available = (; start = 0, count = checkedLength(storage))
+    makeSubview(fits(requested, available), storage, start, count)
+}
 read(storage<:Buffer, index::int64) = {
     requireIndex(index >= 0 && index < checkedLength(storage))
     readSlot(storage.owner, storage.offset + index)
@@ -83,15 +86,13 @@ releaseInitialized(slots, initializedCount) = {
     freeSlots(slots)
 }
 
-# Subtract only after the origin is valid; start + count could overflow.
-rangeFits(start::int64, count::int64, total::int64) =
-    rangeFits(start >= 0 && count >= 0 && start <= total, start, count, total)
-rangeFits(false, start::int64, count::int64, total::int64) = false
-rangeFits(true, start, count, total) = count <= total - start
+fits(inner, outer) = 0 <= outer.start && outer.start <= inner.start && 0 <= inner.count && inner.count <= outer.count && inner.start - outer.start <= outer.count - inner.count
 makeSubview(false, storage<:Any, start::int64, count::int64) = MemoryError.InvalidRange
 makeSubview(true, storage, start, count) = makeView(storage.owner, storage.offset + start, count)
 checkedLength(storage) = {
-    requireView(rangeFits(storage.offset, storage.count, backingCapacity(storage.owner)))
+    range = (; start = storage.offset, count = storage.count)
+    backing = (; start = 0, count = backingCapacity(storage.owner))
+    requireView(fits(range, backing))
     storage.count
 }
 requireView(true) = nothingValue()

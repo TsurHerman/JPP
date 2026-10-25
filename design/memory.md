@@ -124,9 +124,10 @@ Two reusable machinery operations support the source library:
 Initializer facts are queried without executing the callback or allocating.
 The exact-result rule, finite-error rule and runtime-element rule are source
 dispatch decisions over those facts. Native static fact wrappers preserve staging
-so returning a type does not depend on a runtime decision. Bounds are checked
-before indexing or subtracting an origin. Memory uses the same arithmetic,
-comparisons and iteration words as other source code; it has no separate integer
+so returning a type does not depend on a runtime decision. `fits(inner, outer)`
+checks range containment without forming potentially overflowing endpoints.
+Memory uses the same arithmetic, comparisons and iteration words as other source
+code; it has no separate integer
 policy. `defaultAllocator` is likewise an ordinary dispatched allocation policy.
 
 This separation keeps library policy independent of its backend spelling.
