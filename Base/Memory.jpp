@@ -28,7 +28,7 @@ buffer(initializer, T::type, count::int64, allocator::Allocator) = {
 view(storage<:Buffer, start::int64, count::int64) = {
     requested = (; start = start, count = count)
     available = (; start = 0, count = checkedLength(storage))
-    makeSubview(fits(requested, available), storage, start, count)
+    makeSubview(contains(available, requested), storage, start, count)
 }
 read(storage<:Buffer, index::int64) = {
     requireIndex(index >= 0 && index < checkedLength(storage))
@@ -86,13 +86,13 @@ releaseInitialized(slots, initializedCount) = {
     freeSlots(slots)
 }
 
-fits(inner, outer) = 0 <= outer.start && outer.start <= inner.start && 0 <= inner.count && inner.count <= outer.count && inner.start - outer.start <= outer.count - inner.count
+contains(storage, region) = 0 <= storage.start && storage.start <= region.start && 0 <= region.count && region.count <= storage.count && region.start - storage.start <= storage.count - region.count
 makeSubview(false, storage<:Any, start::int64, count::int64) = MemoryError.InvalidRange
 makeSubview(true, storage, start, count) = makeView(storage.owner, storage.offset + start, count)
 checkedLength(storage) = {
     range = (; start = storage.offset, count = storage.count)
     backing = (; start = 0, count = backingCapacity(storage.owner))
-    requireView(fits(range, backing))
+    requireView(contains(backing, range))
     storage.count
 }
 requireView(true) = nothingValue()
