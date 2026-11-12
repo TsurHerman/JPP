@@ -6,7 +6,10 @@ The README's corrected cycle semantics supersede the original single-scope rule.
 ## Names come from paths
 
 A file is a lexical home. `shop/tax.jpp` is `shop.tax`; `using shop.tax`
-imports its exported words. Paths are absolute within the source tree.
+imports its exported words. Unprefixed paths are absolute within the source tree.
+A leading dot uses the source file's folder: `using .tax` in `shop/quote.jpp`
+means `using shop.tax`. At the tree root, `.tax` means `tax`. This also applies
+to `export using` and named wildcard paths such as `.parts.*`.
 `using shop` selects `shop/shop.jpp` as a package facade when it exists;
 only its exports form the package interface. Otherwise shop aggregates its
 children recursively. `using shop.*` explicitly imports the sibling files and

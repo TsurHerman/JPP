@@ -1,11 +1,11 @@
 # The foundation is selected explicitly; adding a numerical library must not
 # silently add its operators or callback dependencies to every Base caller.
-export using Base.Any
-export using Base.Arithmetic
-export using Base.Boolean
-export using Base.Comparison
-export using Base.Equality
-export using Base.Member
-export using Base.Function
-export using Base.Test
-export using Base.Tuple
+export using .Any
+export using .Arithmetic
+export using .Boolean
+export using .Comparison
+export using .Equality
+export using .Member
+export using .Function
+export using .Test
+export using .Tuple

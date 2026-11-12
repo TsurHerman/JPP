@@ -164,7 +164,7 @@
       ]
     },
     "import": {
-      "match": "\\b(using)\\b[ \\t]+([A-Za-z_][A-Za-z_0-9]*(?:\\.[A-Za-z_][A-Za-z_0-9]*)*(?:\\.\\*)?)",
+      "match": "\\b(using)\\b[ \\t]+(\\.?[A-Za-z_][A-Za-z_0-9]*(?:\\.[A-Za-z_][A-Za-z_0-9]*)*(?:\\.\\*)?)",
       "captures": {
         "1": {
           "name": "keyword.control.import.jpp"

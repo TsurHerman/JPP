@@ -1,2 +1,2 @@
-export using missing.module
+export using .missing.module
 main() = 1

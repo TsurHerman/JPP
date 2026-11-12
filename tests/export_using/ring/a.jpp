@@ -1,4 +1,4 @@
-export using ring.b
+export using .b
 export fromA, choice
 
 fromA() = @cycleIdentity(fromB())

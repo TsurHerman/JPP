@@ -381,7 +381,10 @@ const Parser = struct {
 
     fn parseUsing(p: *Parser) ![]const u8 {
         _ = try p.expect(.kw_using);
+        const relative = p.peek().kind == .dot;
+        if (relative) _ = p.next();
         var path = (try p.expect(.ident)).text;
+        if (relative) path = try std.fmt.allocPrint(p.a, ".{s}", .{path});
         while (p.peek().kind == .dot) {
             _ = p.next();
             const seg = p.next();
@@ -1774,6 +1777,23 @@ fn emitGroundPrelude(o: *Out, d: Def, g: [:0]const u8) void {
 
 const Found = struct { name: []const u8, path: []const u8 };
 
+// Relative paths use the source file's folder, then share the same identity
+// and lookup rules as absolute imports. Resolve before constructing the graph.
+fn resolveImportPaths(a: std.mem.Allocator, home: []const u8, paths: []const []const u8) ![][]const u8 {
+    var resolved: std.ArrayList([]const u8) = .empty;
+    for (paths) |path| {
+        const canonical = if (std.mem.startsWith(u8, path, "."))
+            if (std.mem.lastIndexOfScalar(u8, home, '.')) |end|
+                try std.fmt.allocPrint(a, "{s}{s}", .{ home[0..end], path })
+            else
+                path[1..]
+        else
+            path;
+        _ = try appendWord(a, &resolved, canonical);
+    }
+    return resolved.items;
+}
+
 // Import SCCs share public words, but retain entry-dependent module order.
 const ModuleGraph = struct {
     names: []const []const u8,
@@ -2788,6 +2808,8 @@ pub fn main(pinit: std.process.Init) !void {
             std.debug.print("jppc: interface error in {s}\n", .{f.path});
             return e;
         };
+        parsed[mi].usings = try resolveImportPaths(a, f.name, parsed[mi].usings);
+        parsed[mi].export_usings = try resolveImportPaths(a, f.name, parsed[mi].export_usings);
     }
 
     // Inventory folders before emission so import SCCs include folder edges.
@@ -2901,6 +2923,8 @@ pub fn main(pinit: std.process.Init) !void {
             return e;
         };
         parsed[mi].exports = header.exports;
+        parsed[mi].usings = header.usings;
+        parsed[mi].export_usings = header.export_usings;
         parsed[mi].binary_keywords = header.binary_keywords;
         parsed[mi].macros = header.macros;
     }

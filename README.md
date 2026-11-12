@@ -121,6 +121,10 @@ Status of the major features:
   `using folder.*` explicitly collects the other files and subfolder interfaces,
   excluding the facade itself. Subfolder facades control their own interfaces.
   Individual files remain addressable; `folder.folder` names the facade explicitly.
+  A leading dot resolves from the source file's folder: `using .worker` in
+  `folder/folder.jpp` means `using folder.worker`. At the tree root, `.worker`
+  means `worker`. The same rule applies to `export using` and `.subfolder.*`;
+  unprefixed paths remain absolute, with no relative-lookup fallback.
   Same-source `folder.jpp` plus `folder/` is an ambiguous path and is rejected.
   A root file defining `main` is a program; each program starts a fresh context.
 - **Base is an explicit namespace (RUNS).** Write `using Base` to import the
@@ -172,8 +176,8 @@ Status of the major features:
   raw authored sets, preserves homes, and handles cyclic declarations finitely.
   A facade can therefore select its package API without wrapper functions.
   **`export using Module` (RUNS)** abbreviates `using Module` plus an
-  `export` list of that module's public names. It accepts the same absolute
-  dotted paths and folder wildcards as `using`, and keeps that import's written
+  `export` list of that module's public names. It accepts the same absolute or
+  leading-dot paths and folder wildcards as `using`, and keeps that import's written
   position. Only the selected public interface is forwarded: private names,
   unexported dependencies and names hidden by a facade stay hidden. Constants,
   required words, binary syntax and macro registrations travel with their names.

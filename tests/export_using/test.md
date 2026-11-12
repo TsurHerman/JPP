@@ -9,3 +9,6 @@ explicit exports do not duplicate declarations.
 
 Other roots check a cyclic interface and its entry-dependent precedence,
 explicit sibling wildcards, and an automatically aggregated folder.
+Leading-dot imports resolve relative to the source file's folder, both at the
+tree root and inside `ring/`. Absolute and relative spellings of the same import
+coalesce; `.bundle.*` retains ordinary wildcard behavior.

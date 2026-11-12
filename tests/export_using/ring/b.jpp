@@ -1,4 +1,4 @@
-using ring.a
+using .a
 export fromB, choice, cycleIdentity
 
 @cycleIdentity(expression) = expression

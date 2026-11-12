@@ -73,7 +73,10 @@ class with no method of its own),
 cycles, wildcard siblings and automatic folder aggregation. Methods retain
 their private homes, constants retain native identity, required words remain
 requirements, and infix/macro interfaces arrive before body parsing. Overlapping
-exports and repeated imports are idempotent. `export_using_private` and
+exports and repeated imports are idempotent.
+Leading-dot paths resolve from the source file's folder and share identity with
+their absolute spelling, including root paths, cyclic siblings and wildcards.
+`export_using_private` and
 `export_using_facade` reject private or facade-hidden calls;
 `export_using_required` rejects a requirement without an implementation, and
 `export_using_unknown` rejects an unknown import path in the frontend.

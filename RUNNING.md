@@ -39,6 +39,8 @@ it includes arithmetic, scalar comparisons, boolean words, equality, isOneOf, An
 `export using Base.Arithmetic` both imports that leaf and re-exports all of its
 public names, including their syntax. The shortcut also accepts folder and
 wildcard paths; a facade's public boundary still applies.
+Leading-dot paths are relative to the source file's folder: Base/Base.jpp uses
+`export using .Member` for Base.Member. Unprefixed paths remain absolute.
 `using folder.*` collects siblings excluding folder/folder.jpp; `using folder`
 uses that facade when present. Mutual imports share a public interface while
 retaining local-before-import precedence from the caller's first entry; private

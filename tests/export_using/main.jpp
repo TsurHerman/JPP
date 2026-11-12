@@ -1,6 +1,6 @@
 using Base.Test
 using Base.Member
-using api
+using .api
 export selectedCode, required
 
 selectedCode() = 99
