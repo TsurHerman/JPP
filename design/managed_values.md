@@ -1,5 +1,9 @@
 # Managed values: natural returned arrays
 
+The source-level distinction between immutable values and explicit references is
+defined in [the memory model](memory_model.md). This document describes its current
+reference-counting implementation and native ownership boundary.
+
 Status: RUNS, 2026-10-24. `tests/owned_matvec` executes ordinary
 `y = A * x`, with returned vectors, views and closures retaining their storage.
 The earlier scoped-matvec experiment remains a resource-scope regression case.

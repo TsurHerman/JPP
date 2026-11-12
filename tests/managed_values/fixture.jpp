@@ -1,4 +1,5 @@
 using Base.Member
+using Base.FixedArray
 export Handle, Failure, Choice, make, read, aliasNative, asResult, asChoice
 export isHeld, isEmpty, emptyHandles, created, freed, live, trace, clearTrace, finish
 export cleanup, readBorrowed, cleaned, invokeTwice
@@ -42,7 +43,7 @@ heldType(T::type, C::type)::bool = zig{ jpp.isVariant(T, C, .held) }
 isEmpty(T::type) = emptyType(T, Choice)
 emptyType(T::type, C::type)::bool = zig{ jpp.isVariant(T, C, .empty) }
 emptyHandles() = emptyOf(Handle)
-emptyOf(T::type) = zig{ @as([0]T, .{}) }
+emptyOf(T::type) = vector(; T = T)
 
 # Native callback consumers must release or transfer each owned result.
 invokeTwice(f, value) = zig{ blk: {

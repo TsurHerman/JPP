@@ -3,6 +3,7 @@
 using Base.Arithmetic
 using Base.Complex
 using Base.FixedArray
+using Base.Collection
 export sum, contract, inner, matvec, matmul, tensor, kron, adjoint, scale, add, subtract
 
 sum(values) = fold(+, zero(elementType(values)), values)

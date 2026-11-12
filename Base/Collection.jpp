@@ -1,0 +1,66 @@
+# Traversal is independent of storage. Providers implement items/fromItems;
+# callbacks are ordinary jpp applications with their construction-time context.
+using .Any
+using .Member
+using .Reflection
+export items, fromItems
+export map, zipWith, fold, flatMap
+
+map(f, a) = mapInput(f, a, items(a)...)
+mapInput(f<:Any, a<:Any) = emptyMap()
+mapInput(f, a, x, xs...) = fromItems(a, mapValues(f, x, xs...))
+mapValues(f<:Any) = ()
+mapValues(f, x, xs...) = {
+    value = f(x)
+    rest = mapValues(f, xs...)
+    (value, rest...)
+}
+
+zipWith(f, a, b) = zipInput(f, a, items(b), items(a)...)
+zipInput(f<:Any, a<:Any, bs<:Any) = emptyZip()
+zipInput(f, a, bs, x, xs...) = fromItems(a, zipValues(f, (x, xs...), bs))
+zipValues(f, as, bs) = zipLeft(f, bs, as...)
+zipLeft(f<:Any, bs) = zipEnd(bs...)
+zipLeft(f, bs, x, xs...) = zipRight(f, x, xs, bs...)
+zipRight(f<:Any, x<:Any, xs<:Any) = lengthMismatch()
+zipRight(f, x, xs, y, ys...) = {
+    value = f(x, y)
+    rest = zipValues(f, xs, ys)
+    (value, rest...)
+}
+zipEnd() = ()
+zipEnd(xs<:Any...) = lengthMismatch()
+
+fold(f, initial, a) = foldValues(f, initial, items(a)...)
+foldValues(f<:Any, state) = state
+foldValues(f, state, x, xs...) = {
+    next = f(state, x)
+    foldValues(f, sameStateType(state, next), xs...)
+}
+sameStateType(previous::T, next::S) where T, S = validState(typeEquality(T, S).Value, next)
+validState(true, next) = next
+validState(false, next<:Any) = invalidFold()
+
+flatMap(f, a) = flattenRows(mapValues(f, items(a)...)...)
+flattenRows() = emptyFlatMap()
+flattenRows(row::T, rows::T...) where T = fromItems(row, concatenate(row, rows...))
+concatenate() = ()
+concatenate(row, rows...) = (items(row)..., concatenate(rows...)...)
+
+# Type-valued failure leaves reject invalid shapes during specialization,
+# before any caller tries to construct a pack from the nonexistent result.
+emptyMap()::type = zig{ (struct {
+    fn fail() type { @compileError("Collection.map requires nonempty storage"); }
+}).fail() }
+emptyZip()::type = zig{ (struct {
+    fn fail() type { @compileError("Collection.zipWith requires nonempty storage"); }
+}).fail() }
+lengthMismatch()::type = zig{ (struct {
+    fn fail() type { @compileError("Collection.zipWith length mismatch"); }
+}).fail() }
+invalidFold()::type = zig{ (struct {
+    fn fail() type { @compileError("Collection.fold callback must preserve the accumulator type"); }
+}).fail() }
+emptyFlatMap()::type = zig{ (struct {
+    fn fail() type { @compileError("Collection.flatMap requires nonempty storage"); }
+}).fail() }

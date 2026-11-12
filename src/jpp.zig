@@ -2660,7 +2660,14 @@ pub fn owned(value: anytype) Owned(@TypeOf(value)) {
 }
 
 fn nativeResultType(comptime T: type) type {
-    return if (isOwned(T)) T.OwnedPayload else T;
+    return ownedValueType(if (isOwned(T)) T.OwnedPayload else T);
+}
+
+// Ownership legality is a typing rule, including during return reflection.
+// Do not defer this check until execution happens to retain or release a value.
+fn ownedValueType(comptime T: type) type {
+    _ = hasManaged(T);
+    return T;
 }
 
 fn nativeResult(value: anytype) nativeResultType(@TypeOf(value)) {
@@ -2691,11 +2698,12 @@ fn managedContents(comptime T: type) bool {
             break :blk found;
         },
         .@"union" => |info| blk: {
+            var found = false;
             for (info.fields) |field| if (hasManaged(field.type)) {
                 if (info.tag_type == null) @compileError("jpp: managed values require a tagged union.");
-                break :blk true;
+                found = true;
             };
-            break :blk false;
+            break :blk found;
         },
         .array => |info| info.len != 0 and hasManaged(info.child),
         .optional => |info| hasManaged(info.child),
@@ -3295,12 +3303,12 @@ fn LocalInfos(comptime ctx: anytype, comptime flat: Flat, comptime B: type) type
 
 fn flatRet(comptime ctx: anytype, comptime flat: Flat, comptime B: type) type {
     const infos = comptime localInfo(ctx, flat, B);
-    return comptime refInfo(flat.result, B, &infos).T;
+    return comptime ownedValueType(refInfo(flat.result, B, &infos).T);
 }
 
 fn methodRet(comptime xctx: anytype, comptime m: Method, comptime B: type) type {
-    if (m.ret_variable) |v| return typeOfVar(m.signature, B, v) orelse @compileError("jpp: unbound return type variable.");
-    if (m.ret) |T| return T; // declared wins
+    if (m.ret_variable) |v| return ownedValueType(typeOfVar(m.signature, B, v) orelse @compileError("jpp: unbound return type variable."));
+    if (m.ret) |T| return ownedValueType(T); // declared wins, ownership still applies
     return switch (m.body) {
         .ground => |G| nativeResultType(G.Ret(B)), // the transfer marker is native-only
         .ops => |flat| flatRet(xctx, flat, B),

@@ -13,6 +13,9 @@ VALIDATED (machinery or probes), RATIFIED (decided but unbuilt), and OPEN
 works. Report documentation conflicts and update status when implementing
 a feature; preserve the ratified semantics unless the task changes them.
 
+- Start with ordinary jpp definitions when adding language or library behavior.
+  Use existing dispatch, packs and callables before adding native machinery;
+  add syntax only after the underlying source interface earns it.
 - `src/jppc.zig` is the active transpiler: lex, parse, read, normalize,
   and print Zig data literals. Keep parsing/normalization file-local and call
   semantics context-blind; module graph assembly handles paths, facades, and
@@ -145,7 +148,8 @@ a feature; preserve the ratified semantics unless the task changes them.
   jpp's array representation, collection/iteration model, allocation or ownership.
   Keep those language decisions open; the objective is dispatch replacing switches.
 - Numerical workloads should expose language gaps rather than be narrowed to
-  evade them. Base.FixedArray is a native storage adapter; Complex and
+  evade them. Base.FixedArray stores immutable source records and tuples;
+  Base.Collection owns generic source traversal through items/fromItems. Complex and
   LinearAlgebra compose source mathematics through explicit callbacks. The
   quantum case is a small reference; runtime_inner uses borrowed native slices
   to exercise runtime shape decisions. Neither settles general tensor storage,
@@ -175,7 +179,10 @@ a feature; preserve the ratified semantics unless the task changes them.
   Source finalizers retain their captured context and managed captures in the
   same header allocation; allocation failure consumes neither payload nor captures.
   Reject scoped borrows in erased finalizer captures and require a nothing result.
-  Preserve shared mutation; cycles, concurrent counts, last-use optimization,
+  Ordinary source fields are immutable; explicit references preserve shared
+  mutation and identity, including inside callable captures. Validate owning
+  result layouts during typing/reflection, not only at retain/release execution.
+  See design/memory_model.md. Cycles, concurrent counts, last-use optimization,
   exclusive access and arbitrary native alias safety remain outside this contract.
   See design/managed_values.md; tests/owned_matvec keeps array/view algorithms in
   source and uses native leaves for allocation and checked memory access.

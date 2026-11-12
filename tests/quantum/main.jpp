@@ -1,5 +1,6 @@
 using Base
 using Base.FixedArray
+using Base.Collection
 using Base.Complex
 using Base.LinearAlgebra
 using quantum
@@ -14,7 +15,7 @@ closeVector(actual, expected) = fold(&&, true, zipWith(closeComplex, actual, exp
 closeMatrix(actual, expected) = fold(&&, true, zipWith(closeVector, actual, expected))
 closeProbabilities(actual, expected) = fold(&&, true, zipWith(closeReal, actual, expected))
 
-# This producer is runtime data and counts evaluations across native kernels.
+# This producer is runtime data and counts evaluations across source algorithms.
 Runtime = zig{ struct { var evaluations: i64 = 0; } }
 runtimeAmplitude(state::type)::float64 = zig{ blk: { state.evaluations += 1; break :blk 0.6; } }
 evaluations(state::type)::int64 = zig{ state.evaluations }
@@ -49,7 +50,7 @@ main() = {
     attenuated = map(input) do amplitude { amplitude * complex(weight, 0.0) }
     check("array callback captures a runtime scalar",
           closeVector(attenuated, vector(complex(0.36, 0.0), complex(0.0, 0.48))), true)
-    check("native array operations evaluate the producer once", evaluations(Runtime), 1)
+    check("source array operations evaluate the producer once", evaluations(Runtime), 1)
     check("unitary evolution preserves the complex inner product",
           closeComplex(inner(output, output), complex(1.0, 0.0)), true)
 

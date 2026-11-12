@@ -1,3 +1,4 @@
 using Base.FixedArray
-empty() = zig{ [0]i64{} }
+using Base.Collection
+empty() = vector(; T = int64)
 main() = map(empty()) do x { x }

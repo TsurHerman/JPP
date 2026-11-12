@@ -1,0 +1,45 @@
+using Base
+using Base.FixedArray
+using Base.Collection
+using fixture
+
+Expected = zig{ error.Expected }
+keep(f) = f
+counter(reference) = keep() do {
+    value = read(reference) + 1
+    write(reference, value)
+    value
+}
+create() = {
+    reference = make(10)
+    source = vector((; count = 1, reference = reference), (; count = 2, reference = reference))
+    mapped = map(source) do value { (; count = value.count + 5, reference = value.reference) }
+    # Both collections and the callable escape their creating method.
+    (; source = source, mapped = mapped, next = counter(reference))
+}
+exercise() = {
+    result = create()
+    check("mapping leaves the source value usable and unchanged", at(result.source, 0).count, 1)
+    check("mapping constructs independent value fields", at(result.mapped, 0).count, 6)
+    check("stored references and captures share one live resource", alive(), 1)
+    next = result.next
+    other = next
+    check("returned callable owns its captured reference", next(), 11)
+    check("callable aliases share explicit mutable state", other(), 12)
+    check("reference mutation is visible through the original collection", read(at(result.source, 1).reference), 12)
+    check("reference mutation does not rewrite ordinary value fields", at(result.mapped, 1).count, 7)
+}
+failure() = {
+    make(20)
+    Expected
+}
+checkFailure(errorValue::T) where T = check("error result retains its identity", errorValue, Expected)
+main() = {
+    exercise()
+    check("returned records and callable release their owners", alive(), 0)
+    check("shared reference is destroyed exactly once", destroyed(), 1)
+    checkFailure(failure())
+    check("error return releases local owners", alive(), 0)
+    check("each allocation is destroyed once", destroyed(), 2)
+    check("all ownership allocations are reclaimed", finish(), true)
+}

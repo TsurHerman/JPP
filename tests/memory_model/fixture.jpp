@@ -1,0 +1,24 @@
+# A deliberately explicit mutable resource. Its allocator checks the compiler's
+# ownership bookkeeping; ordinary records and collection algorithms stay in jpp.
+export make, read, write, alive, destroyed, finish
+
+State = zig{ struct {
+    pub var allocator: std.heap.DebugAllocator(.{}) = .init;
+    pub var live: i64 = 0;
+    pub var drops: i64 = 0;
+    pub fn finalize(_: i64) void { live -= 1; drops += 1; }
+} }
+make(value::int64) = makeWith(State, value)
+makeWith(S::type, value::int64) = zig{ blk: {
+    const handle = jpp.createManaged(S.allocator.allocator(), value, S.finalize) catch @panic("fixture allocation failed");
+    S.live += 1;
+    break :blk jpp.owned(handle);
+} }
+read(reference)::int64 = zig{ jpp.managedValue(reference).* }
+write(reference, value::int64)::nothing = zig{ jpp.managedValue(reference).* = value; }
+alive() = aliveWith(State)
+aliveWith(S::type)::int64 = zig{ S.live }
+destroyed() = destroyedWith(State)
+destroyedWith(S::type)::int64 = zig{ S.drops }
+finish() = finishWith(State)
+finishWith(S::type)::bool = zig{ S.allocator.deinit() == .ok }

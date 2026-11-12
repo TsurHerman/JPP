@@ -19,15 +19,17 @@ Read in this order:
 6. [Injected dispatch tables](dispatch_tables.md): method regions, partial
    evaluation, the next scalar comparison proof, and the earlier running JSON case.
 7. [Binary units](binary_units.md): what an inspectable compiled unit must retain.
-8. [Resource scopes](resource_scopes.md): validated dispatched cleanup with Zig
-   defer; source scope primitives and borrowing remain open.
+8. [Resource scopes](resource_scopes.md): source scoped cleanup and region escape
+   checks; exclusive borrowing remains open.
 9. [Callable values and reflection](callables.md): `do` blocks, captured dispatch
    contexts, generic invocation, bound words, and inspectable resolution evidence.
 10. [Proof-directed resource scopes](lean_borrows.md): isolated Lean proofs and
     native cleanup insertion, including caller-selected pooling; integration remains open.
 11. [Workload-driven algebra](workload_driven_algebra.md): tensor/quantum requirements,
     the limits of a fixed-array reference, and runtime shapes motivating Boolean
-    dispatch. Buffer ownership and source iteration remain open.
+    dispatch. Owned buffers and source algorithms run; general iteration syntax remains open.
+12. [Memory model](memory_model.md): immutable source values, explicit references,
+    owning results and callable captures, compiler checks, and source storage/traversal.
 
 **Status vocabulary:** RUNS means implemented and checked through the active
 pipeline; VALIDATED means machinery/probe evidence; RATIFIED means decided but

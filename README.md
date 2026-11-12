@@ -56,7 +56,7 @@ Status of the major features:
 | value predicates and classifier comparisons in `where`, evaluated from known branch facts | RUNS (log_labels, enum_guard_order, value_guard_variant; guard rejection cases) |
 | native error sets and error unions use the same injected dispatch mechanism | RUNS (error_dispatch; error coverage, open-set and result rejection cases) |
 | exact Boolean patterns and demand-driven Boolean dispatch | RUNS (bool_dispatch, runtime_inner; bool_* rejection cases); runtime scalar guards remain OPEN |
-| fixed-array complex algebra and a two-qubit reference calculation | RUNS (fixed_array, linear_algebra, quantum); general tensor storage remains OPEN |
+| source fixed-size storage, generic collection traversal, complex algebra and a two-qubit reference calculation | RUNS (fixed_array, memory_model, linear_algebra, quantum); runtime-sized immutable storage remains OPEN |
 | runtime-sized matrix-vector multiplication with strided views, scoped allocation and reuse | RUNS (runtime_matvec); retained as a scoped-resource regression |
 | ordinary `y = A * x`, source array/view algorithms, and automatically retained backing storage | RUNS (owned_matvec); general array ABI remains OPEN; this workload still uses recursive traversal |
 | predicate quals in SLOT position: `x<:Integer` ≡ `x::T where Integer(T)`, same rung | RUNS (where_gate, order_refines) |
@@ -1102,6 +1102,14 @@ The whole surface reduces to one mechanism:
   raw pointers remain borrowed. This does not establish exclusive access or
   shared mutable function statics.
   See [the complete callable contract](design/callables.md).
+- **Values and references (RUNS).** Ordinary records, tuples and closure captures
+  have immutable fields. Transformations produce new values and leave their inputs
+  usable. Explicit references preserve identity and can expose shared mutation;
+  copying a record does not copy the state behind its reference fields. Stateful
+  closures use those same rules. The [memory model](design/memory_model.md) is the
+  source contract; the compiler enforces ownership and lifetime at value boundaries.
+  `memory_model` checks retained inputs, independent transformed fields, shared
+  reference state, returned callable captures and exactly-once cleanup.
 - **Managed values (RUNS, 2026-10-24).** Materialized source values own their
   managed contents. Parameters and temporary argument packs borrow; returning
   a parameter, field, view or closure retains an owned result. Local names alias
@@ -1125,6 +1133,8 @@ The whole surface reduces to one mechanism:
   and scoped `Borrowed` values. Live managed static fields and untagged unions
   containing managed references are rejected. A managed container cannot hide
   a scoped borrow from the existing escape check.
+  Owned-result validity is checked during typing, including reflected native and
+  source return types; it does not depend on executing a retain or release.
 
   Native grounds borrow inputs. Unmarked returns are retained; `jpp.owned(value)`
   transfers an existing owned result without another retain. Native `jpp.call`
@@ -1144,6 +1154,15 @@ The whole surface reduces to one mechanism:
   last-use cleanup and general iteration syntax remain OPEN. Explicit
   `Base.Iteration.tryFoldRange` now supplies bounded traversal with a source callback.
   [Ownership contract and limits](design/managed_values.md).
+- **Source storage and collection algorithms (RUNS).** `Base.FixedArray.vector`
+  constructs an immutable record containing its element type and a positional
+  tuple. `vector(; T = int64)` supplies the witness for empty storage. Its access
+  and transpose operations are source methods. `Base.Collection` separately
+  defines `map`, `zipWith`, `fold` and `flatMap` through the `items`/`fromItems`
+  provider protocol. Callbacks execute as ordinary jpp calls in source order.
+  Empty map/zip/flatMap input still requires a future result-witness API; empty
+  fold returns its seed. This is shape-specialized storage and recursion, with
+  no dynamic-size, constant-stack or optimal-copying claim.
 - **Owned storage (RUNS, 2026-10-24).** Explicit `using Base.Memory` supplies
   `buffer(T, count) do i { element }`, along with `read`, `write`, `view`, `length`
   and `elementType`. `Buffer` is an ordinary predicate identifying authenticated

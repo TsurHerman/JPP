@@ -1,5 +1,6 @@
 using Base.Arithmetic
 using Base.FixedArray
+using Base.Collection
 using Base.Complex
 using Base.LinearAlgebra
 

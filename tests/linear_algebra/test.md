@@ -1,8 +1,8 @@
 # Fixed-shape linear algebra authored in jpp
 
 The source library computes a rectangular 2-by-3 times 3-by-2 product and
-matrix-vector application through callback-driven native fixed-array traversal.
-The native adapter provides storage and iteration; complex arithmetic,
+matrix-vector application through source fixed-size storage and generic traversal.
+FixedArray constructors and Collection traversal are jpp; complex arithmetic,
 contraction, Hermitian inner product, matrix application, tensor and Kronecker
 products, adjoints, scaling, addition and subtraction are ordinary jpp bodies.
 

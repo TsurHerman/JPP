@@ -1,0 +1,9 @@
+using Base.Reflection
+Choice = zig{ union(enum) {
+    valid: jpp.Managed(i64),
+    invalid: union { reference: jpp.Managed(i64), number: i64 },
+} }
+invalid() = invalidValue(Choice)
+invalidValue(T::type) = zig{ T{ .invalid = .{ .number = 0 } } }
+# Inspecting the result type must enforce ownership legality without execution.
+main() = returnType(invalid, ())

@@ -1,5 +1,6 @@
 using Base
 using Base.FixedArray
+using Base.Collection
 
 Trace = zig{ struct { pub var order: i64 = 0; } }
 
@@ -9,9 +10,10 @@ record(S::type, x::int64)::int64 = zig{
 seen(S::type)::int64 = zig{ S.order }
 reset(S::type)::nothing = zig{ { S.order = 0; } }
 runtimeBias()::int64 = zig{ 7 }
-empty() = zig{ [0]i64{} }
-emptyRows() = zig{ [0][3]i64{} }
-emptyColumns() = zig{ [2][0]i64{ .{}, .{} } }
+empty() = vector(; T = int64)
+kind(::T)::type where T = T
+emptyRows() = vector(; T = kind(vector(0, 0, 0)))
+emptyColumns() = vector(empty(), empty())
 same(a, b)::bool = zig{ std.meta.eql(a, b) }
 asFloat(x::int64)::float64 = zig{ @floatFromInt(x) }
 

@@ -3,7 +3,8 @@
 Status: same-type int64/float64 arithmetic RUNS in Base.Arithmetic. Base.Complex
 now supplies a native Complex64 representation with float64 components and
 source addition, subtraction, multiplication, conjugation and squared norm.
-Base.LinearAlgebra composes those operations over the native FixedArray adapter.
+Base.LinearAlgebra composes those operations over source FixedArray storage
+and Collection traversal.
 See [the workload-driven experiment](workload_driven_algebra.md); this bounded
 scalar family was brought forward to expose language gaps. Promotion, additional
 widths, and conversion policies remain future library work.

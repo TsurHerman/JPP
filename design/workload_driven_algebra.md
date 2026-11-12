@@ -26,9 +26,10 @@ and CHSH. See [the algebra case](../tests/linear_algebra/test.md) and
 [the quantum case](../tests/quantum/test.md).
 
 `Base.Complex` defines `Complex64`, with two float64 components, and source
-arithmetic. `Base.FixedArray` adapts native Zig arrays. `Base.LinearAlgebra`
-expresses the mathematical algorithms in ordinary jpp bodies using callbacks.
-The shape of a native `[R][C]T` is part of its type; its entries are runtime data.
+arithmetic. `Base.FixedArray` now builds immutable source records and tuples;
+`Base.Collection` authors generic traversal through storage-provider words.
+`Base.LinearAlgebra` expresses the mathematical algorithms in ordinary jpp bodies
+using callbacks. Tuple shape is part of the type; its entries are runtime data.
 This is useful test infrastructure and an initial library, but a program loaded
 from input will not necessarily know R or C during compilation.
 
@@ -231,7 +232,7 @@ the symmetric Bell state.
 Reductions are left folds in increasing index order. There is no implicit
 promotion or reassociation. The initial scalar domain is float64 and Complex64;
 the latter means **float64 components**, not a total 64-bit complex value.
-The older native traversals and newer source folds apply explicit callbacks, so
+The fixed-storage traversals and runtime folds apply explicit callbacks, so
 scalar policy remains in jpp's captured caller context. Mathematical identities
 are tested in the standard
 arithmetic context, not promised for arbitrary user replacements of operators.

@@ -1,6 +1,7 @@
 using Base
 using Base.Complex
 using Base.FixedArray
+using Base.Collection
 using Base.LinearAlgebra
 
 scalarAt(matrix, row::int64, column::int64) = at(at(matrix, row), column)

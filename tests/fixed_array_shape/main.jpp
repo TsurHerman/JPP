@@ -1,3 +1,4 @@
 using Base
 using Base.FixedArray
+using Base.Collection
 main() = zipWith(+, vector(1, 2), vector(3))

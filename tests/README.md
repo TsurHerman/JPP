@@ -229,13 +229,13 @@ reflection. `bool_missing`, `bool_ambiguity`, `bool_callback_mismatch`,
 `bool_annotated_literal` pin compilation/frontend boundaries. Arguments remain
 eager; exact callback entries still require known facts.
 
-`fixed_array` checks native storage/traversal adapters, evaluation order and
+`fixed_array` checks source tuple-backed storage and Collection traversal, evaluation order and
 callback return inference. Its `fixed_array_*` rejections pin shape, homogeneous
 construction, empty inference, callback-array and accumulator-type constraints.
 `linear_algebra` checks independent real/complex results and tensor indexing;
 `linear_algebra_shape` and `linear_algebra_scalar` reject incompatible dimensions
 and implicit promotion. `quantum` checks basis ordering, phase, Bell correlations
-and CHSH. These references do not define general tensor storage or ownership.
+and CHSH. Runtime-sized immutable storage and general tensors remain open.
 
 `scoped_resource` connects source do blocks to `Base.Scope.withResource`.
 It checks delayed acquisition, request forwarding, scalar and independent
@@ -279,6 +279,12 @@ passing a managed handle as a scoped lease; `managed_scoped_escape` and
 `managed_scoped_container` preserve scope escape checks through owned containers.
 The contract uses single-thread reference counts and shared mutation, with native
 adapters responsible for raw resources and explicit transfer results.
+
+`memory_model` checks immutable transformed fields, a still-usable input,
+explicit mutable reference identity, returned stateful callable captures, cleanup
+on success/error return, and a second entirely source-defined storage provider.
+`memory_reflect_union` and `memory_reflect_static` reject invalid owning result
+types during reflection even though the functions are never executed.
 
 `managed_finalizers` stores source callbacks as finalizers, retaining their
 creation context and managed captures through the last owner's release. It

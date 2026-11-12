@@ -1,0 +1,17 @@
+using Base
+using Base.Collection
+export items, fromItems
+
+# A second storage provider, entirely authored in jpp. Generic map knows
+# nothing about this record, its label, or FixedArray's representation.
+items(storage) = storage.entries
+fromItems(storage, values) = (; label = storage.label, entries = values)
+
+main() = {
+    original = (; label = 7, entries = (1, 2, 3))
+    mapped = map(original) do x { x + 10 }
+    check("generic map preserves provider metadata", mapped.label, 7)
+    check("generic map uses the provider's reconstruction", mapped.entries.2, 13)
+    check("generic map leaves its input unchanged", original.entries.0, 1)
+    check("generic fold uses the same storage protocol", fold(+, 0, mapped), 36)
+}

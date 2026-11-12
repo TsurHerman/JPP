@@ -1,1 +1,1 @@
-FixedArray.fold callback must preserve the accumulator type
+Collection.fold callback must preserve the accumulator type

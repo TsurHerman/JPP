@@ -185,6 +185,24 @@ commands with `linear_algebra` or `quantum` to run them. All run under
 `zig build test`. General collection representation, iteration syntax and
 ownership optimization remain open; see [the development plan](design/workload_driven_algebra.md).
 
+Fixed-size storage and traversal are now source libraries:
+
+```jpp
+using Base
+using Base.FixedArray
+using Base.Collection
+example() = {
+    xs = vector(1, 2, 3)
+    ys = map(xs) do x { x + 1 }
+    (xs, ys)
+}
+```
+
+`xs` remains unchanged and usable; explicit reference elements keep their identity.
+`vector(; T = int64)` constructs empty typed storage. The
+[memory model](design/memory_model.md) defines values, references, callable captures
+and cleanup. Run the small `memory_model` case to exercise them.
+
 For a small introduction to predicate-qualified dispatch, start with
 [log labels](tests/log_labels/test.md):
 
@@ -246,7 +264,7 @@ pack syntax, and module paths; they do not reach Zig compilation.
 | `src/syntax.zig` | immutable expression storage and validated tree construction for the compiled macro hosts; exposed through Base.Syntax |
 | `src/ast.zig` | the ratified three-layer AST model (Expr/Method/FlatBody); jppc does not consume it yet — acknowledged debt |
 | `tests/` | the language cases: each folder a tree; programs are root modules that define `main` (see `tests/README.md`) |
-| `Base/` | the jpp library namespace — foundation plus explicit Memory, Scope, Reflection, FixedArray, Complex and LinearAlgebra modules; source modules can shadow matching bundled paths. Explicit `using Base.Zig` exposes native namespaces/types/constants; native calls still use `zig{}`. |
+| `Base/` | the jpp library namespace — foundation plus explicit Memory, Scope, Reflection, FixedArray, Collection, Complex and LinearAlgebra modules; source modules can shadow matching bundled paths. Explicit `using Base.Zig` exposes native namespaces/types/constants; native calls still use `zig{}`. |
 | `design/` | rewritten design notebook: modules, packs, contracts, type families, numerics, binary artifacts and implementation sequence |
 | `editors/vscode/` | JPP TextMate grammar, VS Code/Cursor extension, and local HTML renderer; optional Node tooling |
 | `tests/README.md` | the promise catalog and suite conventions (machinery tests live inline in `src/jpp.zig`) |

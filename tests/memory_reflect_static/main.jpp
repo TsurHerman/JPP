@@ -1,0 +1,4 @@
+using Base.Reflection
+Invalid = zig{ struct { comptime reference: jpp.Managed(i64) = undefined } }
+invalid()::Invalid = zig{ .{} }
+main() = returnType(invalid, ())

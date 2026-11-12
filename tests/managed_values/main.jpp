@@ -1,5 +1,6 @@
 using Base
 using Base.FixedArray
+using Base.Collection
 using Base.Scope
 using fixture
 
@@ -63,7 +64,7 @@ exerciseArrays() = {
     check("flatMap transfers every row element", read(at(expanded, 3)), 5)
     matrix = vector(values, values)
     transposed = transpose(matrix)
-    check("native transpose retains borrowed elements", read(at(at(transposed, 0), 1)), 5)
+    check("source transpose retains borrowed elements", read(at(at(transposed, 0), 1)), 5)
     trailing = tail((seed, seed))
     check("tuple helper retains its borrowed result", read(first(trailing)), 5)
     folded = fold(seed, values) do total, value { make(read(total) + read(value)) }

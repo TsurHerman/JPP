@@ -1,3 +1,4 @@
 using Base.FixedArray
+using Base.Collection
 asFloat(x::int64)::float64 = zig{ @floatFromInt(x) }
 main() = fold(0, vector(1, 2)) do acc, x { _ = acc; asFloat(x) }
