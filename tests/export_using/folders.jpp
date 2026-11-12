@@ -1,0 +1,9 @@
+using Base.Test
+using all_api
+using automatic_api
+
+main() = {
+    check("wildcard reexports first sibling", left(), 3)
+    check("wildcard reexports second sibling", right(), 4)
+    check("folder without facade reexports its aggregate", automaticValue(), 5)
+}

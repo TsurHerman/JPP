@@ -74,6 +74,7 @@ for (const embedded of [false, true]) {
       '<:(Signed, Wide) = true',
       'literal() = "# where zig{ \\" still a string" # outside',
       'Any thing cases for mutable = false',
+      'export using Base.Member; export using folder.*',
     ].join('\n');
     const { lines, state } = tokenize(grammar, source);
     has(lines[0], 'using', 'keyword.control.import.jpp');
@@ -100,6 +101,10 @@ for (const embedded of [false, true]) {
     for (const name of ['Any', 'thing', 'cases', 'for', 'mutable']) {
       has(lines[6], name, 'variable.other.jpp');
     }
+    has(lines[7], 'export', 'keyword.control.export.jpp');
+    has(lines[7], 'using', 'keyword.control.import.jpp');
+    has(lines[7], 'Base.Member', 'entity.name.namespace.jpp');
+    has(lines[7], 'folder.*', 'entity.name.namespace.jpp');
     assert.equal(state.depth, 1);
   });
 

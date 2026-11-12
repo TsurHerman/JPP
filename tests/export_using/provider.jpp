@@ -1,0 +1,13 @@
+using Base.Syntax
+using Base.Any
+@defineInfix(blend, 15, right)
+export blend, answer, selectedCode, Token, Answer, exposed, required, consume
+
+Token = zig{ enum { first, second } }
+Answer = 42
+blend(a::int64, b::int64) = zig{ a * 10 + b }
+selectedCode() = 7
+@answer(<:Any) = syntaxInteger(selectedCode())
+exposed(x) = helper(x)
+helper(x) = x
+consume(x) = required(x)

@@ -9,6 +9,7 @@
 // v1 surface (scope cuts documented in README):
 //   using NAME (explicit imports, optional same-name folder facades)
 //   export a, b, +
+//   export using NAME (import and re-export its public names)
 //   name(params) [:: retty] = expr
 //   expr: literals, idents, calls, { blocks with immutable name = expr binds }, zig{ raw ground },
 //         @defineInfix(name, precedence[, associativity[, operandMode]]) declares
@@ -320,6 +321,7 @@ const Mod = struct {
     name: []const u8,
     usings: [][]const u8,
     exports: [][]const u8,
+    export_usings: []const []const u8 = &.{},
     defs: []Def,
     bindings: []Binding,
     binary_keywords: []const BinaryKeyword = &.{},
@@ -391,12 +393,18 @@ const Parser = struct {
         return path;
     }
 
-    fn parseExports(p: *Parser, exports: *std.ArrayList([]const u8)) !void {
+    fn parseExports(p: *Parser, exports: *std.ArrayList([]const u8), usings: *std.ArrayList([]const u8), export_usings: *std.ArrayList([]const u8)) !void {
         _ = try p.expect(.kw_export);
+        if (p.peek().kind == .kw_using) {
+            const path = try p.parseUsing();
+            _ = try appendWord(p.a, usings, path);
+            _ = try appendWord(p.a, export_usings, path);
+            return;
+        }
         while (true) {
             const t = p.next();
             if (t.kind != .ident and t.kind != .op and t.kind != .subtype and t.kind != .eqeq and t.kind != .dot) return error.Parse;
-            try exports.append(p.a, t.text);
+            _ = try appendWord(p.a, exports, t.text);
             if (p.peek().kind != .comma) break;
             _ = p.next();
         }
@@ -532,6 +540,7 @@ const Parser = struct {
     fn parseInterface(p: *Parser, name: []const u8) !Mod {
         var usings: std.ArrayList([]const u8) = .empty;
         var exports: std.ArrayList([]const u8) = .empty;
+        var export_usings: std.ArrayList([]const u8) = .empty;
         var keywords: std.ArrayList(BinaryKeyword) = .empty;
         var macros: std.ArrayList(MacroKeyword) = .empty;
         var depth: usize = 0;
@@ -559,12 +568,12 @@ const Parser = struct {
                     } else p.scanInterfaceToken(&depth, &position);
                 },
                 .kw_using => if (depth == 0 and position == .start) {
-                    try usings.append(p.a, try p.parseUsing());
+                    _ = try appendWord(p.a, &usings, try p.parseUsing());
                 } else {
                     p.scanInterfaceToken(&depth, &position);
                 },
                 .kw_export => if (depth == 0 and position == .start) {
-                    try p.parseExports(&exports);
+                    try p.parseExports(&exports, &usings, &export_usings);
                 } else {
                     p.scanInterfaceToken(&depth, &position);
                 },
@@ -577,19 +586,20 @@ const Parser = struct {
                 },
             }
         }
-        return .{ .name = name, .usings = usings.items, .exports = exports.items, .defs = &.{}, .bindings = &.{}, .binary_keywords = keywords.items, .macros = macros.items };
+        return .{ .name = name, .usings = usings.items, .exports = exports.items, .export_usings = export_usings.items, .defs = &.{}, .bindings = &.{}, .binary_keywords = keywords.items, .macros = macros.items };
     }
 
     fn parseModule(p: *Parser, name: []const u8) !Mod {
         var usings = try std.ArrayList([]const u8).initCapacity(p.a, 8);
         var exports = try std.ArrayList([]const u8).initCapacity(p.a, 16);
+        var export_usings: std.ArrayList([]const u8) = .empty;
         var defs = try std.ArrayList(Def).initCapacity(p.a, 32);
         var bindings = try std.ArrayList(Binding).initCapacity(p.a, 8);
         p.skipNl();
         while (p.peek().kind != .eof) {
             switch (p.peek().kind) {
-                .kw_using => try usings.append(p.a, try p.parseUsing()),
-                .kw_export => try p.parseExports(&exports),
+                .kw_using => _ = try appendWord(p.a, &usings, try p.parseUsing()),
+                .kw_export => try p.parseExports(&exports, &usings, &export_usings),
                 .directive => {
                     if (std.mem.eql(u8, p.peek().text, "@macro")) {
                         _ = try p.parseMacroDeclaration(name);
@@ -627,7 +637,7 @@ const Parser = struct {
             for (defs.items) |d| if (std.mem.eql(u8, b.name, d.name))
                 return bindingError(error.BindingMethodCollision, b.name);
         }
-        return .{ .name = name, .usings = usings.items, .exports = exports.items, .defs = defs.items, .bindings = bindings.items };
+        return .{ .name = name, .usings = usings.items, .exports = exports.items, .export_usings = export_usings.items, .defs = defs.items, .bindings = bindings.items };
     }
 
     fn parseDef(p: *Parser) !Def {
@@ -2837,8 +2847,15 @@ pub fn main(pinit: std.process.Init) !void {
     }
     for (0..names.items.len) |i| if (graph.index[i] == null) graph.visit(i);
 
-    // Public declarations flow through both folder edges and unit membership.
-    // Fixed-point union is finite and does not inspect bodies or resolve calls.
+    // Keep each file's explicit/re-exported API separate from its cycle's wider
+    // interface: facades expose only the former. Resolve both together so
+    // export-using chains, folders and cycles reach a finite fixed point before
+    // imported syntax is used to parse any body.
+    const declared_exports = try a.alloc(std.ArrayList([]const u8), mods.len);
+    for (declared_exports, 0..) |*words, i| {
+        words.* = .empty;
+        try words.appendSlice(a, parsed[i].exports);
+    }
     const exports = try a.alloc(std.ArrayList([]const u8), names.items.len);
     for (exports, 0..) |*words, i| {
         words.* = try std.ArrayList([]const u8).initCapacity(a, 16);
@@ -2849,6 +2866,15 @@ pub fn main(pinit: std.process.Init) !void {
     var changed = true;
     while (changed) {
         changed = false;
+        for (parsed[0..mods.len], 0..) |*module, i| {
+            for (module.export_usings) |path| {
+                const target = graph.lookup(path).?; // validated with all imports above
+                const visible = if (facade_view[target]) |fi| parsed[fi].exports else exports[target].items;
+                for (visible) |word| changed = (try appendWord(a, &declared_exports[i], word)) or changed;
+            }
+            module.exports = declared_exports[i].items;
+            for (module.exports) |word| changed = (try appendWord(a, &exports[i], word)) or changed;
+        }
         for (exports, 0..) |*words, i| {
             for (exports, 0..) |source, j| {
                 if (i == j) continue;
@@ -2874,6 +2900,7 @@ pub fn main(pinit: std.process.Init) !void {
             std.debug.print("jppc: parse error in {s}\n", .{f.path});
             return e;
         };
+        parsed[mi].exports = header.exports;
         parsed[mi].binary_keywords = header.binary_keywords;
         parsed[mi].macros = header.macros;
     }

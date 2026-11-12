@@ -1,0 +1,4 @@
+using package
+export visible, hidden
+visible() = 1
+hidden() = 2

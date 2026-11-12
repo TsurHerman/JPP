@@ -1,0 +1,7 @@
+using Base.Test
+using cycle_api
+
+main() = {
+    check("export using reaches a cyclic interface", fromA(), 2)
+    check("cycle keeps first entry precedence", choice(), 1)
+}

@@ -1,0 +1,2 @@
+export left
+left() = 3

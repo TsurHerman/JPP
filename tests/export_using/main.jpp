@@ -1,0 +1,18 @@
+using Base.Test
+using Base.Member
+using api
+export selectedCode, required
+
+selectedCode() = 99
+required(x) = x
+kind(::T)::type where T = T
+
+main() = {
+    check("reexported infix syntax retains grouping", 1 blend 2 blend 3, 33)
+    check("reexported macro retains declaration context", @answer(0), 7)
+    check("runtime caller override remains visible", selectedCode(), 99)
+    check("reexported constant retains value", Answer, 42)
+    check("reexported type retains identity", kind(Token.first), Token)
+    check("private helper retains declaration home", exposed(8), 8)
+    check("required word passes through reexports", consume(9), 9)
+}

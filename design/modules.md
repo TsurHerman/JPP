@@ -1,7 +1,7 @@
 # Modules, visibility, and compilation units
 
-Status: RUNS — verified by the complete suite on 2026-09-12. See the
-[implementation plan](generality_plan.md) for the checks.
+Status: RUNS — see the module cases in [the promise catalog](../tests/README.md).
+The README's corrected cycle semantics supersede the original single-scope rule.
 
 ## Names come from paths
 
@@ -24,6 +24,14 @@ Exporting an imported word without a local body re-exports its implementations,
 with original method homes intact. If there is no provider, the export is an
 empty dependency declaration. Local method bodies remain the file's authored
 contribution. No wrapper methods or synthetic fallback bodies are needed.
+
+`export using shop.tax` is shorthand for importing that module and explicitly
+exporting every name in its public interface. It also supports folder and
+wildcard paths, preserves authored import order, and forwards constants,
+required words, infix syntax and macro registrations. It does not expose private
+names or bypass a facade. Re-exported interfaces reach a fixed point through
+chains and cycles before body parsing. Repeated imports keep their first
+position; overlapping export lists do not duplicate names.
 
 The bundled library has a namespace: Base/Arithmetic.jpp is Base.Arithmetic;
 Base/Base.jpp is the facade used by `using Base`. That facade explicitly imports
@@ -57,15 +65,16 @@ Importing shop in a program does not retrospectively declare tax in quote's
 source. Declarations are checked even for bodies that are never called. A later
 caller can choose an implementation of a declared word; it cannot cure a typo.
 
-## Cycles form one unit
+## Cycles share an interface and retain local precedence
 
-The user decision is that files connected by mutual imports are one unit,
-including longer cycles. Private visibility remains file-local. Shared public
-methods occupy one dispatch position; entry through a different member must not
-silently choose a different winner. Separate maximal methods in that unit are
-ambiguous at a call unless another candidate dominates them. A facade retains
-its authored public view even when it participates in the unit; internal unit
-visibility must not leak sibling exports through a restricted package API.
+Files connected by mutual imports share a public interface, including longer
+cycles. Private visibility remains file-local. The caller's first entry orders
+the component: local declarations precede authored imports, and direct imports
+precede deeper imports. Thus entry through different members can select different
+winners when specificity ties. A cycle does not combine source files into one
+ambiguity scope; competing maxima in the winning source module remain ambiguous.
+A facade retains its selected public view even when it participates in the unit;
+internal visibility must not leak sibling exports through a restricted API.
 
 Unit formation is about import connectivity, not the `<:` relation. It must
 neither add type-order edges nor infer transitive predicate membership.
@@ -74,7 +83,7 @@ neither add type-order edges nor infer transitive predicate membership.
 
 Caller context remains first. A selected method brings its home dependencies
 behind that context. Specificity is pointwise; position breaks ties across
-separate units/modules. A folder combines its descendants' exported methods;
+separate source modules. A folder combines its descendants' exported methods;
 it does not use alphabetical file order to resolve an ambiguity inside the
 combined interface. Private helpers keep their original homes after aggregation.
 

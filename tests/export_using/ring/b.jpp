@@ -1,0 +1,6 @@
+using ring.a
+export fromB, choice, cycleIdentity
+
+@cycleIdentity(expression) = expression
+fromB() = 2
+choice() = 2

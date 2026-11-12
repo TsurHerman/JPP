@@ -36,6 +36,9 @@ The scope probe imports the active machinery as a named module; use
 Imports are explicit. `using Base` selects the public facade at Base/Base.jpp;
 it includes arithmetic, scalar comparisons, boolean words, equality, isOneOf, Any, Function, Tuple utilities and check. Leaf imports such as
 `using Base.Arithmetic` and `using Base.Test` select narrower interfaces.
+`export using Base.Arithmetic` both imports that leaf and re-exports all of its
+public names, including their syntax. The shortcut also accepts folder and
+wildcard paths; a facade's public boundary still applies.
 `using folder.*` collects siblings excluding folder/folder.jpp; `using folder`
 uses that facade when present. Mutual imports share a public interface while
 retaining local-before-import precedence from the caller's first entry; private

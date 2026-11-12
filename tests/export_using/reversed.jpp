@@ -1,0 +1,4 @@
+using Base.Test
+using ring.b
+
+main() = check("other cycle entry keeps local precedence", choice(), 2)

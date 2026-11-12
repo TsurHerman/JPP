@@ -1,0 +1,5 @@
+export using ring.b
+export fromA, choice
+
+fromA() = @cycleIdentity(fromB())
+choice() = 1

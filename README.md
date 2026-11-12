@@ -84,7 +84,7 @@ Status of the major features:
 | ownership optimization, exclusive mutation, threading, stdlib strategy, tensors, general macro quotation, ledger tooling | OPEN (§11) |
 | dispatched resource cleanup and opaque scoped borrows with structural result rejection | RUNS (Base.Scope, scoped_resource and scoped_* rejection cases); exclusive lease contracts remain OPEN |
 | proof-directed mutable views and last-use cleanup insertion | VALIDATED isolated [Lean/native probe](spike/lean_borrows/README.md); caller pooling, non-escape checks and modeled error cleanup; language integration remains OPEN |
-| export-only word declarations, imported re-exports, and lexical call/gate checks | RUNS (declaration_tunnel, reexport_chain, override; undeclared and missing-implementation negatives); typed contracts remain OPEN |
+| export-only word declarations, imported re-exports, `export using` shortcuts, and lexical call/gate checks | RUNS (declaration_tunnel, reexport_chain, export_using, override; privacy, undeclared and missing-implementation negatives); typed contracts remain OPEN |
 
 ---
 
@@ -171,6 +171,16 @@ Status of the major features:
   local methods remain that file's own contribution. Re-export traversal reads
   raw authored sets, preserves homes, and handles cyclic declarations finitely.
   A facade can therefore select its package API without wrapper functions.
+  **`export using Module` (RUNS)** abbreviates `using Module` plus an
+  `export` list of that module's public names. It accepts the same absolute
+  dotted paths and folder wildcards as `using`, and keeps that import's written
+  position. Only the selected public interface is forwarded: private names,
+  unexported dependencies and names hidden by a facade stay hidden. Constants,
+  required words, binary syntax and macro registrations travel with their names.
+  Re-export chains and cycles are resolved before body parsing. Explicit export
+  lists can overlap the shortcut; repeated imports keep their first position.
+  Local declarations retain the same precedence and contribution as with an
+  explicit export list. Base's facade uses this form for its selected leaves.
   A word's binary syntax declaration follows that same export boundary: importing
   an exported binary word imports its parsing rule, and re-exporting the word
   forwards the rule. Private binary syntax remains in its source file (§4).

@@ -1,0 +1,2 @@
+export automaticValue
+automaticValue() = 5
