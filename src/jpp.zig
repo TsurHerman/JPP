@@ -3150,24 +3150,6 @@ pub fn tupleLen(comptime T: type) i64 {
     return @intCast(fields.len);
 }
 
-fn TailType(comptime T: type) type {
-    const n = tupleLen(T);
-    if (n == 0) @compileError("jpp: tail requires a nonempty tuple.");
-    const fields = @typeInfo(T).@"struct".fields;
-    var infos: [fields.len - 1]ValueInfo = undefined;
-    for (fields[1..], 0..) |f, i| infos[i] = fieldInfo(f);
-    return infoPack(&infos);
-}
-
-pub fn tupleTail(value: anytype) TailType(@TypeOf(value)) {
-    const T = TailType(@TypeOf(value));
-    var out: T = undefined;
-    inline for (@typeInfo(T).@"struct".fields, 0..) |f, i| {
-        if (comptime !f.is_comptime) @field(out, f.name) = fieldAt(value, i + 1);
-    }
-    return out;
-}
-
 const ExpandedEntry = struct { source: usize, field: ?[]const u8 = null, label: []const u8, info: ValueInfo };
 
 fn expandedEntries(comptime op: Op, comptime B: type, comptime locals: []const ValueInfo) []const ExpandedEntry {

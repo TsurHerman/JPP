@@ -4,7 +4,9 @@ Each folder is a CASE: a complete jpp tree whose PROGRAMS validate
 one language aspect. A program is a root module that defines `main`
 (filename is free). Assertions run in the language: `using Base.Test` (or `using Base`) and
 `check(name, got, want)` printing `ok <name>` / `FAIL <name>: got X
-want Y`. Check names name the ASPECT, never the probe data.
+want Y`. Check names name the ASPECT, never the probe data. `check` is source:
+it compares with the ordinary `==` word, so both values share a type that has
+an `==` method in the calling context.
 
 Start with [log labels](log_labels/test.md) for grouped enum dispatch and typed
 defaults, [file-header errors](error_dispatch/test.md) for success/error dispatch,
@@ -313,6 +315,10 @@ unsupported open failures, element conversion, ambiguous nested error layers and
 escaped scoped dependencies.
 Construction, rollback and finalization are source algorithms using the generic
 bounded fold; native leaves supply allocation and checked slot operations.
+`derived_order` gives a type only `<` and `==`; Base's source compositions
+supply `>`, `<=`, `>=`, membership, `check` and a library's choice, and a second
+program flips all of them by replacing that one `<` method.
+
 `indexing` checks postfix `a[i, j]` as the ordinary call `[](a, i, j)`:
 evaluation order, chaining, splats, type-valued indices and three coexisting
 providers. `indexing_context` flips a caller's convention through a library that

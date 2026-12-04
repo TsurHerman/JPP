@@ -8,10 +8,12 @@ using Base.Equality
 @defineInfix(>=, 8)
 export <, >, <=, >=
 
+# One native relation per scalar domain. Every other comparison is derived in
+# source, so a provider that defines `<` and `==` for its own values receives
+# the whole vocabulary, and a caller's `<` reaches all of it.
 <(a::T, b::T)::bool where T <: Integer = zig{ a < b }
->(a::T, b::T)::bool where T <: Integer = zig{ a > b }
 <(a::float64, b::float64)::bool = zig{ a < b }
->(a::float64, b::float64)::bool = zig{ a > b }
 
+>(a, b) = b < a
 <=(a, b) = a < b || a == b
->=(a, b) = a > b || a == b
+>=(a, b) = b <= a

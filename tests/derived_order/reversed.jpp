@@ -1,0 +1,17 @@
+# the NEWEST-FIRST world: one replaced relation, and every derived word and
+# library follows it. No derived word is redefined here.
+using newest_first
+using version
+using releases
+using Base
+
+main() = {
+    old = version(1, 4)
+    new = version(2, 0)
+    check("caller's relation leads", old < new, false)
+    check("greater than follows the caller", old > new, true)
+    check("at most follows the caller", new <= old, true)
+    check("at least follows the caller", old >= new, true)
+    check("equality is untouched", old == version(1, 4), true)
+    check("the library follows the caller", latest(old, new), old)
+}

@@ -1,0 +1,9 @@
+# same signature, same rank as version's relation: position decides
+using version
+using Base.Member
+using Base.Boolean
+using Base.Comparison
+using Base.Equality
+export <
+
+<(a::Version, b::Version) = b.major < a.major || (a.major == b.major && b.minor < a.minor)

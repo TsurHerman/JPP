@@ -243,7 +243,8 @@ plans remain unbuilt and are reported as incomplete.
 **The case contract (unix, self-judging, ONE artifact):** jppc emits a
 single `run.zig` per tree. Each program (root module defining `main`)
 runs as a fresh root context; `check(name, got, want)` (from
-`Base/Test.jpp`) prints `ok <name>` or `FAIL <name>: got X want Y` and
+`Base/Test.jpp`) compares with the ordinary `==` word in the caller's context,
+prints `ok <name>` or `FAIL <name>: got X want Y` and
 records failures; contrast cases print `[case/world] PASS|FAIL` then
 `[case] PASS — N programs`. Exit **0 / 1**. No separate judge, no
 output oracle — the program judges itself; CI and `zig build` trust

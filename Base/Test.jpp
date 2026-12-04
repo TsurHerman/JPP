@@ -1,18 +1,20 @@
+# A check is a comparison followed by a report. The comparison is the caller's
+# ordinary `==`, so a module that teaches `==` about its values can check them;
+# the outcome then selects the reporting method. Only printing is native.
+using Base.Equality
 export check
 
-check(name::string, got::string, want::string)::nothing = zig{
-    if (std.mem.eql(u8, got, want)) {
-        std.debug.print("ok {s}\n", .{name});
-    } else {
+check(name::string, got::T, want::T) where T = report(got == want, name, got, want)
+
+report(true, name::string, ::T, ::T)::nothing where T = zig{ std.debug.print("ok {s}\n", .{name}); }
+report(false, name::string, got::string, want::string)::nothing = zig{
+    {
         std.debug.print("FAIL {s}: got {s} want {s}\n", .{ name, got, want });
         jpp.testFail();
     }
 }
-
-check(name::string, got::T, want::T)::nothing where T = zig{
-    if (got == want) {
-        std.debug.print("ok {s}\n", .{name});
-    } else {
+report(false, name::string, got::T, want::T)::nothing where T = zig{
+    {
         std.debug.print("FAIL {s}: got {any} want {any}\n", .{ name, got, want });
         jpp.testFail();
     }

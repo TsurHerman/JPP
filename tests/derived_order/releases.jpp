@@ -1,0 +1,8 @@
+# A library written against the vocabulary, not against any provider.
+using Base.Any
+using Base.Comparison
+export latest
+
+latest(a, b) = choose(a > b, a, b)
+choose(true, a, <:Any) = a
+choose(false, <:Any, b) = b

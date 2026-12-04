@@ -1,7 +1,11 @@
-# Ordinary boolean words. Like other calls, their inputs are evaluated eagerly.
+# Boolean words are method tables: the left input selects the method, which
+# keeps or discards the right one. Like other calls, both inputs are evaluated
+# eagerly; nothing here short-circuits.
 @defineInfix(||, 4)
 @defineInfix(&&, 6)
 export &&, ||
 
-&&(left::bool, right::bool)::bool = zig{ left and right }
-||(left::bool, right::bool)::bool = zig{ left or right }
+&&(true, right::bool) = right
+&&(false, ::bool) = false
+||(true, ::bool) = true
+||(false, right::bool) = right

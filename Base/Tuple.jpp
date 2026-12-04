@@ -1,6 +1,17 @@
-# Ordinary tuple utilities. Storage reflection ends at these grounds.
+# Tuple utilities are source: a positional splat hands the elements to
+# ordinary methods, and shrinking rest packs do the counting and dropping.
 using Base.Member
+using Base.Arithmetic
 export len, first, tail
-len(xs) = zig{ jpp.tupleLen(@TypeOf(xs)) }
+
+len(xs) = count(xs...)
+count() = 0
+count(::T, xs...) where T = 1 + count(xs...)
+
 first(xs) = xs.0
-tail(xs) = zig{ jpp.tupleTail(xs) }
+
+tail(xs) = afterFirst(xs...)
+afterFirst(::T, xs...) where T = xs
+afterFirst()::type = zig{ (struct {
+    fn fail() type { @compileError("jpp: tail requires a nonempty tuple."); }
+}).fail() }

@@ -1,0 +1,13 @@
+# A version knows two things about itself: when one precedes another, and
+# when two are the same. Everything else is composed elsewhere.
+using Base.Member
+using Base.Boolean
+using Base.Comparison
+using Base.Equality
+export Version, version, <, ==
+
+Version = zig{ struct { major: i64, minor: i64 } }
+version(major::int64, minor::int64)::Version = zig{ .{ .major = major, .minor = minor } }
+
+<(a::Version, b::Version) = a.major < b.major || (a.major == b.major && a.minor < b.minor)
+==(a::Version, b::Version) = a.major == b.major && a.minor == b.minor

@@ -1,5 +1,7 @@
 using Base.Any
 using Base.Boolean
+using Base.Member
+using Base.Reflection
 
 @defineInfix(==, 8)
 export ==, isOneOf
@@ -9,21 +11,30 @@ export ==, isOneOf
     std.mem.eql(u8, left, right)
 }
 
-Scalar(T::type)::bool = zig{
-    switch (@typeInfo(T)) {
-        .int, .float, .bool, .type => true,
-        else => false,
-    }
-}
+# Type classes are method tables over a type's kind. Each exact case outranks
+# the typed default, so adding a kind is adding a line.
+Scalar(T::type)::bool = scalarKind(typeKind(T).Value)
+scalarKind(TypeKind.int) = true
+scalarKind(TypeKind.float) = true
+scalarKind(TypeKind.bool) = true
+scalarKind(TypeKind.type) = true
+scalarKind(::TypeKind) = false
+
+Enum(T::type)::bool = enumKind(typeKind(T).Value)
+enumKind(TypeKind.enum) = true
+enumKind(::TypeKind) = false
+
+ErrorSet(T::type)::bool = errorSetKind(typeKind(T).Value)
+errorSetKind(TypeKind.error_set) = true
+errorSetKind(::TypeKind) = false
 
 ==(left::T, right::T)::bool where T <: Scalar = zig{ left == right }
 
-Enum(T::type)::bool = zig{ @typeInfo(T) == .@"enum" }
-ErrorSet(T::type)::bool = zig{ @typeInfo(T) == .error_set }
-
-==(left<:Enum, right<:Enum)::bool = zig{
-    if (@TypeOf(left) == @TypeOf(right)) left == right else false
-}
+# Whether two enum values share a type is a static fact, and that fact selects
+# the method: one enum compares natively, two different enums are unequal.
+==(left::L, right::R) where L <: Enum, R <: Enum = sameEnum(typeEquality(L, R).Value, left, right)
+sameEnum(true, left::T, right::T)::bool where T = zig{ left == right }
+sameEnum(false, <:Any, <:Any) = false
 
 # Native errors share their identity across sets.
 ==(left<:ErrorSet, right<:ErrorSet)::bool = zig{ left == right }

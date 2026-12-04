@@ -1,0 +1,17 @@
+# the ASCENDING world: the provider's own relation.
+using version
+using releases
+using Base
+
+main() = {
+    old = version(1, 4)
+    new = version(2, 0)
+    check("provider's relation answers", old < new, true)
+    check("greater than is the relation flipped", new > old, true)
+    check("at most composes relation and equality", old <= version(1, 4), true)
+    check("at least flips at most", old >= new, false)
+    check("membership uses the provider's equality", isOneOf(old, new, version(1, 4)), true)
+    check("check compares with the provider's equality", version(1, 4), old)
+    check("a library inherits the vocabulary", latest(old, new), new)
+    check("tuple tail and length are shrinking packs", len(tail((old, new, old))), 2)
+}

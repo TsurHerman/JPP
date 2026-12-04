@@ -47,6 +47,7 @@ Status of the major features:
 | infix operators are ordinary overridable words: `\|\| && == < > <= >= + - * /`, precedence loosest-first with equality/comparisons at one level | RUNS (pred_join, value_equality, callable_values); operators can also be passed as values |
 | `@defineInfix` declares word syntax with precedence and associativity; exported syntax follows explicit imports | RUNS (binary word cases); each source file has fixed syntax before its bodies are parsed |
 | direct source macro definitions and imported `Base.Member` dot syntax | RUNS (`macro_*`, `decimal_lexing`); [contract](design/macros.md) |
+| Base vocabulary composed in source: `>` and `>=` from `<`, Boolean words and type-kind predicates as method tables, tuple `len`/`tail` over shrinking packs, `check` from `==` | RUNS (derived_order; the whole suite runs through `check`); one native `<` per scalar domain, scalar `==`, representation and printing remain native leaves |
 | postfix indexing `a[i, j]` calls the ordinary word `[](a, i, j)` | RUNS (indexing, indexing_context; `indexing_*` rejection cases); FixedArray and Memory answer for their own storage; prefix bracket construction, named index sections and indexed assignment remain OPEN |
 | explicit Base namespace/facade, recursive folder imports, wildcard siblings, and ordered public import-cycle interfaces | RUNS (base_folder, folder_modules, cycle_imports, cycle_folder, cycle_ambiguity, cycle_facade_ambiguity; facade, privacy and same-module ambiguity negatives) |
 | immutable local bindings name ANF values without repeating calls | RUNS (local_bindings, checkout; binding_* frontend rejection cases) |
@@ -132,6 +133,17 @@ Status of the major features:
   arithmetic, boolean words, equality, isOneOf, Any and its authored order,
   Function, Tuple utilities, and check. Narrow
   imports such as `using Base.Arithmetic` or `using Base.Test` are also available.
+  Base keeps native code at leaves and composes the rest in source (RUNS,
+  2026-12-05). `Base.Comparison` has one native `<` per scalar domain; `>`,
+  `<=` and `>=` are methods over `<` and `==`, so a provider of those two words
+  receives all of them and a caller's `<` reaches all of them. `&&` and `||` are
+  exact Boolean method tables with eager inputs. `Integer` and Equality's
+  private type classes are method tables over `typeKind(T).Value`; whether two
+  enum values share a type is a static fact that selects the comparing method.
+  Tuple `len` and `tail` splat into shrinking rest packs. `check(name, got,
+  want)` is `got == want` followed by a report selected by the outcome: it
+  compares with the caller's ordinary `==`, so a type needs an `==` method to
+  be checked and a caller's replacement of `==` is what `check` observes.
   Reflection and numerical libraries remain explicit leaf imports; adding a
   library does not silently add its operator implementations to this facade.
   No import is inserted automatically. A file must declare its own dependencies;

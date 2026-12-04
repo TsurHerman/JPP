@@ -67,6 +67,12 @@ a feature; preserve the ratified semantics unless the task changes them.
   a missing edge is a language promise, not a resolver bug.
   Mutual pairs do not imply a transitive equivalence relation. Keep losing
   candidates needed for other dominance decisions during context collapse.
+- Keep Base's native code at leaves: one `<` per scalar domain, scalar `==`,
+  arithmetic, representation, type facts and IO. Derived comparisons, Boolean
+  words, kind predicates, tuple helpers and `check` are source compositions
+  over ordinary dispatch; do not reintroduce native shortcuts for them. `check`
+  compares with the caller's `==`. Derived words call exported words, so a
+  caller's replacement reaches them; that is intended.
 - `Base/` supplies qualified library modules. Imports are explicit: `using Base`
   selects Base/Base.jpp's facade, including Any; `using Base.Arithmetic` narrows
   the interface. Source paths can shadow bundled paths. `using Folder` uses

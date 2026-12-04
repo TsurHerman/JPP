@@ -1,3 +1,9 @@
 # Native integer types share one dispatch predicate, independent of width.
+# The predicate is a method table over the type's kind, not a native test.
+using Base.Member
+using Base.Reflection
 export Integer
-Integer(T::type)::bool = zig{ @typeInfo(T) == .int }
+
+Integer(T::type)::bool = integerKind(typeKind(T).Value)
+integerKind(TypeKind.int) = true
+integerKind(::TypeKind) = false
