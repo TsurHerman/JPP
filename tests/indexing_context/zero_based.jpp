@@ -1,0 +1,4 @@
+using shelf
+export []
+
+[](s, index::int64) = slot(s, index)

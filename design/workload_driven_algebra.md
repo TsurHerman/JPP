@@ -216,11 +216,12 @@ test both the mathematics and the lifetime rule.
 
 ## Numerical and execution conventions
 
-Postfix indexing is RATIFIED as dispatch: `a[i, j]` calls the ordinary word
+Postfix indexing RUNS as dispatch: `a[i, j]` calls the ordinary word
 `[](a, i, j)`. It follows ordinary caller context and evaluation order, and adds
-no privileged array operation to the runtime. The parser and library methods
-remain unbuilt. Prefix bracket construction such as `[x, y]` or `[]`, its type
-policy, and indexed assignment remain OPEN.
+no privileged array operation to the runtime. FixedArray and Memory implement
+single-index `[]` for their own storage; a caller can replace the convention
+(`indexing_context`). Prefix bracket construction such as `[x, y]` or `[]`, its
+type policy, multi-index conventions in Base, and indexed assignment remain OPEN.
 
 The fixed-array experiment uses zero-based, row-major indexing. Matrices act on
 column vectors. `contract(a,b)` is bilinear; `inner(a,b)` conjugates its first
@@ -250,7 +251,7 @@ are not dependencies of this implementation.
 | Runtime decisions about shapes | Boolean method selection and explicit error results | Multiple dimension checks and structured diagnostics |
 | Runtime-sized input traversal | Generic bounded early-stop fold with owned state; source Memory lifecycle | Apply it to array traversal and reductions |
 | Runtime-sized output storage | Base.Memory typed buffers, initialized-prefix rollback and captured allocation policy | General collection API and array construction |
-| Postfix indexing | Ordinary `[]` dispatch is RATIFIED | Implement `a[i...]` call lowering and test caller-selected indexing |
+| Postfix indexing | `a[i...]` lowers to ordinary `[]` dispatch; caller-selected conventions RUN | Use it inside the array/view algorithms and decide a multi-index convention |
 | Ownership and views | Shared managed backing, source view records and scoped lease rejection | Cycles, lifetime optimization, unique owners and exclusive writes |
 | Source type construction | Complex representation/constructor still use native grounds | Nominal record/type construction without hiding conversion policy |
 | Efficient tensor execution | Eager fixed-array operations are a reference | Measure intermediate storage, then derive a fusion/materialization interface |

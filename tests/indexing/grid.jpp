@@ -1,0 +1,13 @@
+# A row-major grid chooses its own meaning for two indices and for none.
+# Nothing here is privileged: these are ordinary methods of the word `[]`.
+using Base.Member
+using Base.Arithmetic
+using Base.FixedArray
+export grid, Grid, []
+
+grid(rows::int64, columns::int64, cells::int64...) =
+    (; rows = rows, columns = columns, cells = vector(cells...))
+Grid(T::type)::bool = zig{ @typeInfo(T) == .@"struct" and @hasField(T, "columns") and @hasField(T, "cells") }
+
+[](g<:Grid, row::int64, column::int64) = g.cells[row * g.columns + column]
+[](g<:Grid) = length(g.cells)

@@ -162,8 +162,11 @@ partial initialization and allocator errors. Run these by replacing
 The [storage contract](design/memory.md) describes allocator selection, exact
 element types and cleanup. Its lifecycle and error policy are source methods;
 native leaves provide type facts, allocation and slot operations. Postfix brackets
-are ratified as ordinary `[]` dispatch but unbuilt; array construction and
-multidimensional arrays remain separate work.
+RUN as ordinary `[]` dispatch: `a[i, j]` is the call `[](a, i, j)`, and a module
+defines the word with `[](receiver, indices...) = ...` and `export []`.
+`Base.FixedArray` and `Base.Memory` answer `storage[index]` for their own
+storage; see the [`indexing`](tests/indexing/test.md) case. Array construction
+and multidimensional arrays remain separate work.
 
 `using Base.Iteration` exposes `tryFoldRange(count, initial) do state, index { ... }`.
 It returns a record containing the last successful `state` and a `status` that is

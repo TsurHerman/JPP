@@ -9,7 +9,7 @@ using Base.Iteration
 using Base.Reflection
 using Base.Value
 export Buffer, Allocator, MemoryError, defaultAllocator
-export buffer, view, read, write, length, elementType
+export buffer, view, read, write, length, elementType, []
 
 Allocator = zig{ std.mem.Allocator }
 MemoryError = zig{ error{ OutOfMemory, InvalidSize, InvalidRange } }
@@ -40,6 +40,8 @@ write(storage<:Buffer, index::int64, value) = {
     previous = exchangeSlot(storage.owner, storage.offset + index, value)
     nothingValue()
 }
+# Postfix storage[i] is the ordinary word `[]`, delegating to the checked read.
+[](storage<:Buffer, index::int64) = read(storage, index)
 length(storage<:Buffer) = checkedLength(storage)
 elementType(storage::T)::type where T <: Buffer = T.Element
 

@@ -1,8 +1,8 @@
 # Base.Memory: owned element storage
 
 Status: RUNS, 2026-10-24. This is the storage foundation
-for source arrays. Postfix indexing is RATIFIED as an ordinary `[]` call but
-remains unimplemented. Prefix bracket construction, multidimensional shapes and
+for source arrays. Postfix indexing RUNS as an ordinary `[]` call that
+delegates to `read`. Prefix bracket construction, multidimensional shapes and
 algebra remain separate layers.
 
 The regression cases cover replacement, returned views, allocation failure,
@@ -52,10 +52,11 @@ invalid view returns `InvalidRange`. Empty views at the end of a buffer are vali
 Nested views address their parent's visible range. Representation metadata is
 not a public construction API, and native operations validate it before access.
 
-The ratified indexing surface is `a[i, j]` lowering to `[](a, i, j)`, with
+The indexing surface is `a[i, j]` lowering to `[](a, i, j)`, with
 the receiver and indices evaluated once in written order. `[]` is the ordinary
-word being dispatched; its methods can delegate to this storage interface.
-Neither parser support nor those methods exist yet. This does not settle prefix
+word being dispatched. Memory exports one method, `storage[index]`, which is
+`read(storage, index)` with the same bounds contract; the `indexing` case
+exercises it. Writes keep the explicit `write` word. This does not settle prefix
 array literals, empty-literal element types or indexed assignment.
 
 Construction returns finite errors for `OutOfMemory`, `InvalidSize`, or an

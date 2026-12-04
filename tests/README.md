@@ -313,8 +313,13 @@ unsupported open failures, element conversion, ambiguous nested error layers and
 escaped scoped dependencies.
 Construction, rollback and finalization are source algorithms using the generic
 bounded fold; native leaves supply allocation and checked slot operations.
-Postfix `[]` dispatch is ratified but unbuilt; array construction and
-multidimensional shape remain separate layers.
+`indexing` checks postfix `a[i, j]` as the ordinary call `[](a, i, j)`:
+evaluation order, chaining, splats, type-valued indices and three coexisting
+providers. `indexing_context` flips a caller's convention through a library that
+only declares the word. `indexing_undeclared` and `indexing_missing` show that
+syntax supplies neither a declaration nor a method; `indexing_prefix`,
+`indexing_named`, `indexing_do` and `indexing_unclosed` pin frontend boundaries.
+Array construction and multidimensional shape remain separate layers.
 
 ## Promise catalog and coverage
 

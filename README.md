@@ -47,7 +47,7 @@ Status of the major features:
 | infix operators are ordinary overridable words: `\|\| && == < > <= >= + - * /`, precedence loosest-first with equality/comparisons at one level | RUNS (pred_join, value_equality, callable_values); operators can also be passed as values |
 | `@defineInfix` declares word syntax with precedence and associativity; exported syntax follows explicit imports | RUNS (binary word cases); each source file has fixed syntax before its bodies are parsed |
 | direct source macro definitions and imported `Base.Member` dot syntax | RUNS (`macro_*`, `decimal_lexing`); [contract](design/macros.md) |
-| postfix indexing `a[i, j]` calls the ordinary word `[](a, i, j)` | RATIFIED; parser and library methods unbuilt; prefix bracket construction remains OPEN |
+| postfix indexing `a[i, j]` calls the ordinary word `[](a, i, j)` | RUNS (indexing, indexing_context; `indexing_*` rejection cases); FixedArray and Memory answer for their own storage; prefix bracket construction, named index sections and indexed assignment remain OPEN |
 | explicit Base namespace/facade, recursive folder imports, wildcard siblings, and ordered public import-cycle interfaces | RUNS (base_folder, folder_modules, cycle_imports, cycle_folder, cycle_ambiguity, cycle_facade_ambiguity; facade, privacy and same-module ambiguity negatives) |
 | immutable local bindings name ANF values without repeating calls | RUNS (local_bindings, checkout; binding_* frontend rejection cases) |
 | `do` blocks as callable structs, direct named/operator callbacks, and passing-site dispatch-context capture | RUNS (do_blocks, do_enum, do_types, callable_values, callable_identity; do_* rejection cases) |
@@ -1057,15 +1057,28 @@ The whole surface reduces to one mechanism:
   local callable values now RUNS. Applying a non-callable value produces a
   diagnostic rather than dispatching to a same-spelled module word. Typed local annotations
   and mutable assignment remain outside this implemented surface.
-- **Indexing is a word (RATIFIED, 2026-10-24; unbuilt).** Postfix
+- **Indexing is a word (RATIFIED, 2026-10-24; RUNS, 2026-12-05).** Postfix
   `a[i, j]` lowers to the ordinary call `[](a, i, j)`. The word is `[]`
   itself. Its implementations, applicability and caller-context selection obey
   ordinary dispatch; indexing does not introduce a privileged array operation
   in the runtime. The receiver and indices evaluate once in written order,
   following the normal call/ANF rules. This chooses the meaning of postfix
   indexing, not prefix array construction such as `[x, y]` or `[]`, nor an
-  indexed-assignment protocol. Those remain OPEN; the active parser does not
-  yet accept bracket syntax.
+  indexed-assignment protocol. Those remain OPEN.
+  The frontend lowers brackets while parsing, so normalization, macros and the
+  runtime see only a call. Brackets are structural: unlike infix words they
+  need no syntax declaration, but `[]` must still be lexically declared like
+  any called word, and a module defines or requires it with
+  `[](receiver, indices...) = ...` and `export []`. Indices are a positional
+  pack: `a[idx...]` splats and `a[]` is `[](a)`. Postfix indexing binds tighter
+  than every infix word and chains with calls and member access. A bracket in
+  prefix position is rejected except for the explicit call `[](a, i)`;
+  `bindword([])` names the word as a value without claiming the empty literal.
+  Named sections inside brackets and a trailing `do` after an index are
+  frontend errors rather than provisional meanings. `Base.FixedArray` and
+  `Base.Memory` each implement single-index `[]` for their own storage,
+  delegating to `at` and the checked `read`; neither is in the `Base` facade,
+  and no multidimensional convention is authored in Base.
 - **Callable structs and `do` (RUNS, 2026-10-23).** `F(args) do x, y { body }`
   creates one anonymous callable and inserts it as the first positional input.
   `do { body }` has zero inputs. The receiver's `f(...)` expressions supply the

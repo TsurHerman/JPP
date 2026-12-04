@@ -1,0 +1,12 @@
+# Indexing is not reserved for arrays or integers: this receiver is a unit
+# value and its index is a type selecting a callable by ordinary dispatch.
+using Base.Arithmetic
+export menu, Menu, []
+
+Menu = zig{ struct {} }
+menu()::Menu = zig{ .{} }
+double(x::int64) = x + x
+half(x::float64) = x / 2.0
+
+[](::Menu, int64) = double
+[](::Menu, float64) = half

@@ -1,0 +1,59 @@
+# Postfix indexing is spelling for the ordinary word `[]`.
+using Base
+using Base.FixedArray
+using Base.Memory
+using grid
+using menu
+
+Trace = zig{ struct { pub var order: i64 = 0; } }
+record(S::type, x::int64)::int64 = zig{
+    blk: { S.order = S.order * 10 + x; break :blk x; }
+}
+seen(S::type)::int64 = zig{ S.order }
+reset(S::type)::nothing = zig{ { S.order = 0; } }
+
+numbers(tag::int64) = {
+    _ = record(Trace, tag)
+    vector(10, 20, 30)
+}
+through(f, a, i) = f(a, i)
+point(x::int64, y::int64) = (; x = x, y = y)
+filled(count::int64) = buffer(int64, count) do i::int64 { i * 7 }
+third(b<:Buffer) = b[2]
+third(::MemoryError) = 0 - 1
+
+main() = {
+    xs = vector(10, 20, 30)
+    check("postfix index calls the provider's word", xs[1], 20)
+    check("explicit call is the same word", [](xs, 2), 30)
+    check("index binds tighter than infix words", xs[0] + xs[1] * 2, 50)
+    check("an index may be any expression", xs[xs[0] - 9], 20)
+
+    reset(Trace)
+    picked = numbers(1)[record(Trace, 2)]
+    check("receiver then index, each once", seen(Trace), 12)
+    check("a call result is indexable", picked, 30)
+
+    rows = vector(vector(1, 2, 3), vector(4, 5, 6))
+    check("indices chain left to right", rows[1][2], 6)
+    check("an indexed callable applies", menu()[int64](21), 42)
+    check("an index selects by ordinary dispatch", menu()[float64](3.0), 1.5)
+    check("the word passes as a callable value", through(bindword([]), xs, 0), 10)
+    check("a buffer delegates to its checked read", third(filled(3)), 14)
+
+    g = grid(2, 3, 1, 2, 3, 4, 5, 6)
+    reset(Trace)
+    cell = g[record(Trace, 1), record(Trace, 2)]
+    check("several indices are one call", cell, 6)
+    check("indices evaluate in written order", seen(Trace), 12)
+    position = (1, 0)
+    check("an index pack splats positionally", g[position...], 4)
+    check("an index follows member access", g.cells[4], 5)
+    points = vector(point(1, 2), point(3, 4))
+    check("member access follows an index", points[1].x, 3)
+    check("no index is still a call", g[], 6)
+    check("indices may span lines", g[
+        0,
+        2
+    ], 3)
+}

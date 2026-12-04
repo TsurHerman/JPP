@@ -1,0 +1,10 @@
+# the ZERO-BASED world: the same postfix syntax, at the call site and inside lib.
+using zero_based
+using shelf
+using lib
+using Base.Test
+
+main() = {
+    check("zero based: caller's provider answers", shelf(10, 20, 30)[2], 30)
+    check("zero based: same inside lib", pick(shelf(10, 20, 30)), 30)
+}

@@ -7,7 +7,7 @@ using .Arithmetic
 using .Equality
 using .Reflection
 using .Collection
-export vector, items, fromItems, elementType, length, at, transpose
+export vector, items, fromItems, elementType, length, at, transpose, []
 
 vector(xs::T...) where T = (; Element = T, values = xs)
 vector(xs::T...; T::type) where T = (; Element = T, values = xs)
@@ -28,6 +28,9 @@ atValues(T::type, index::int64, x::T, xs::T...)::T where T =
 atHead(true, T::type, index::int64, x::T, xs<:Any)::T where T = x
 atHead(false, T::type, index::int64, x::T, xs)::T where T =
     atValues(T, index - 1, xs...)
+# Postfix a[i] is the ordinary word `[]`; this provider answers for its own
+# storage and leaves multidimensional conventions to their callers.
+[](a<:Storage, index::int64) = at(a, index)
 outOfBounds(T::type)::T = zig{ (struct {
     fn fail() T { @panic("FixedArray.at index out of bounds"); }
 }).fail() }

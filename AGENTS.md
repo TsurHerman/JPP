@@ -202,8 +202,12 @@ a feature; preserve the ratified semantics unless the task changes them.
   Keep construction, rollback and destruction sequencing in jpp. Native leaves
   provide allocation, checked slot operations and representation/type facts;
   reusable bounded iteration and captured finalizers belong to generic machinery.
-  Postfix indexing is ratified as ordinary `[](receiver, indices...)` dispatch,
-  with once-only evaluation in written order; its syntax is not yet implemented.
+  Postfix indexing is ordinary `[](receiver, indices...)` dispatch with
+  once-only evaluation in written order. Lower brackets to that call while
+  parsing; never add a privileged array operation or an index-base setting.
+  Brackets are structural and need no syntax declaration, but `[]` is lexically
+  declared like any word. Prefix bracket construction, named index sections and
+  indexed assignment remain OPEN; reject them rather than assign a meaning.
   Generic tryFoldRange owns its last successful state, returns failure status
   separately, and acquires each next state before releasing the previous one.
   Keep bounded traversal stack and ordinary callback dispatch/refinement rules.

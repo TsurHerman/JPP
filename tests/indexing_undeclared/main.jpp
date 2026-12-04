@@ -1,0 +1,4 @@
+# The word `[]` is neither defined nor imported here.
+pair() = (1, 2)
+unused() = pair()[0]
+main() = 0

@@ -1,0 +1,12 @@
+# the ONE-BASED world: one_based leads, so identical source indexes differently,
+# including inside lib (which only declares `[]` as an exported requirement).
+using one_based
+using zero_based
+using shelf
+using lib
+using Base.Test
+
+main() = {
+    check("one based leads: caller's provider answers", shelf(10, 20, 30)[2], 20)
+    check("the convention reaches inside lib", pick(shelf(10, 20, 30)), 20)
+}

@@ -18,6 +18,7 @@
 //         @name(params) = body defines a source macro; @macro(name, handler)
 //         registers a separately named ordinary handler.
 //         @name(expr, ...) and registered infix syntax invoke it before ANF.
+//         a[i, j] is the ordinary call [](a, i, j); `[]` is a definable word.
 //   params: x (bare) | x::typename (exact) | x::T where T (type var)
 //         | x<:Pred (predicate qual; sugar for x::T + gate, T fresh —
 //           `::` takes a TYPE, `<:` takes a PREDICATE, never swapped)
@@ -35,7 +36,7 @@ const syntax = @import("syntax.zig");
 
 // ---------------------------------------------------------------- tokens
 
-const TokKind = enum { ident, int, float, str, lparen, rparen, lbrace, rbrace, comma, dcolon, subtype, eq, eqeq, semi, nl, ground, kw_using, kw_export, kw_where, kw_do, kw_bindword, directive, op, dot, ellipsis, eof };
+const TokKind = enum { ident, int, float, str, lparen, rparen, lbrace, rbrace, lbracket, rbracket, comma, dcolon, subtype, eq, eqeq, semi, nl, ground, kw_using, kw_export, kw_where, kw_do, kw_bindword, directive, op, dot, ellipsis, eof };
 
 const Tok = struct { kind: TokKind, text: []const u8, pos: usize };
 
@@ -153,6 +154,8 @@ fn lex(src: []const u8, toks: []Tok) LexError![]Tok {
             ')' => toks[n] = .{ .kind = .rparen, .text = ")", .pos = start },
             '{' => toks[n] = .{ .kind = .lbrace, .text = "{", .pos = start },
             '}' => toks[n] = .{ .kind = .rbrace, .text = "}", .pos = start },
+            '[' => toks[n] = .{ .kind = .lbracket, .text = "[", .pos = start },
+            ']' => toks[n] = .{ .kind = .rbracket, .text = "]", .pos = start },
             ',' => toks[n] = .{ .kind = .comma, .text = ",", .pos = start },
             ';' => toks[n] = .{ .kind = .semi, .text = ";", .pos = start },
             '@' => {
@@ -204,7 +207,8 @@ const Node = union(enum) {
     lit_s: []const u8, // raw (escapes preserved verbatim, re-emitted verbatim)
     lit_b: bool,
     ident: struct { name: []const u8, source: SourceIR = .{} },
-    call: struct { callee: []const u8, args: []Arg },
+    // `index` marks a[i, j]: the same ordinary call, written postfix.
+    call: struct { callee: []const u8, args: []Arg, index: bool = false },
     apply: struct { target: *Node, args: []Arg },
     closure: *Def,
     bind_word: struct { name: []const u8, source: SourceIR },
@@ -373,6 +377,18 @@ const Parser = struct {
         return t;
     }
 
+    // The indexing word is spelled `[]`. Brackets stay structural tokens, so
+    // a word position reads the adjacent pair without a lexical special case.
+    fn indexWordAhead(p: *Parser) bool {
+        return p.peek().kind == .lbracket and p.toks[p.i + 1].kind == .rbracket;
+    }
+    fn nextWord(p: *Parser) Tok {
+        if (!p.indexWordAhead()) return p.next();
+        const open = p.next();
+        _ = p.next();
+        return .{ .kind = .op, .text = "[]", .pos = open.pos };
+    }
+
     fn node(p: *Parser, v: Node) !*Node {
         const out = try p.a.create(Node);
         out.* = v;
@@ -405,7 +421,7 @@ const Parser = struct {
             return;
         }
         while (true) {
-            const t = p.next();
+            const t = p.nextWord();
             if (t.kind != .ident and t.kind != .op and t.kind != .subtype and t.kind != .eqeq and t.kind != .dot) return error.Parse;
             _ = try appendWord(p.a, exports, t.text);
             if (p.peek().kind != .comma) break;
@@ -493,8 +509,8 @@ const Parser = struct {
             while (true) : (i += 1) {
                 switch (p.toks[i].kind) {
                     .eof, .semi, .kw_using, .kw_export => return false,
-                    .lparen, .lbrace => depth += 1,
-                    .rparen, .rbrace => if (depth == 0) return false else {
+                    .lparen, .lbrace, .lbracket => depth += 1,
+                    .rparen, .rbrace, .rbracket => if (depth == 0) return false else {
                         depth -= 1;
                     },
                     .eq => if (depth == 0) return true,
@@ -532,8 +548,8 @@ const Parser = struct {
             }
         }
         switch (kind) {
-            .lparen, .lbrace => depth.* += 1,
-            .rparen, .rbrace => if (depth.* > 0) {
+            .lparen, .lbrace, .lbracket => depth.* += 1,
+            .rparen, .rbrace, .rbracket => if (depth.* > 0) {
                 depth.* -= 1;
             },
             else => {},
@@ -613,7 +629,7 @@ const Parser = struct {
                         try defs.append(p.a, try p.parseDef());
                     } else return bindingError(error.UnknownSyntaxDirective, p.peek().text);
                 },
-                .ident, .op, .subtype, .eqeq => {
+                .ident, .op, .subtype, .eqeq, .lbracket => {
                     if (p.peek().kind == .ident and p.toks[p.i + 1].kind == .eq) {
                         const binding_name = p.next().text;
                         if (std.mem.eql(u8, binding_name, "_") or std.mem.eql(u8, binding_name, "true") or std.mem.eql(u8, binding_name, "false"))
@@ -645,7 +661,9 @@ const Parser = struct {
 
     fn parseDef(p: *Parser) !Def {
         const source = p.location(p.peek().pos);
-        const name = p.next().text;
+        if (p.peek().kind == .lbracket and !p.indexWordAhead())
+            return bindingError(error.PrefixBracketsUndecided, "define the indexing word as [](receiver, indices...)");
+        const name = p.nextWord().text;
         _ = try p.expect(.lparen);
         var params = try std.ArrayList(Param).initCapacity(p.a, 8);
         var named = false;
@@ -834,10 +852,13 @@ const Parser = struct {
                 _ = p.next();
                 const entries = try p.parseEntries();
                 value = try p.node(.{ .apply = .{ .target = value, .args = entries.args } });
+            } else if (p.peek().kind == .lbracket) {
+                _ = p.next();
+                value = try p.node(.{ .call = .{ .callee = "[]", .args = try p.parseIndices(value), .index = true } });
             } else if (p.peek().kind == .kw_do) {
                 const closure = try p.parseDo();
                 const old = switch (value.*) {
-                    .call => |c| c.args,
+                    .call => |c| if (c.index) return bindingError(error.DoNeedsCall, "do must follow a call, not an index") else c.args,
                     .apply => |c| c.args,
                     else => return bindingError(error.DoNeedsCall, "do must follow a call"),
                 };
@@ -928,6 +949,35 @@ const Parser = struct {
         return value;
     }
 
+    // a[i, j] is the positional pack (a, i, j) of an ordinary `[]` call: the
+    // receiver comes first and source order is evaluation order. The opening
+    // bracket was consumed by the caller. Named index sections are undecided.
+    fn parseIndices(p: *Parser, receiver: *Node) anyerror![]Arg {
+        var args = try std.ArrayList(Arg).initCapacity(p.a, 4);
+        try args.append(p.a, .{ .value = receiver });
+        p.skipNlOnlyNewlinesBeforeBody();
+        while (p.peek().kind != .rbracket) {
+            if (p.peek().kind == .semi)
+                return bindingError(error.IndexNamedSection, "indices are positional; named index sections are undecided");
+            const value = try p.parseExpr(0);
+            var splat: Splat = .none;
+            if (p.peek().kind == .ellipsis) {
+                _ = p.next();
+                splat = .positional;
+            }
+            try args.append(p.a, .{ .splat = splat, .value = value });
+            p.skipNlOnlyNewlinesBeforeBody();
+            if (p.peek().kind == .semi)
+                return bindingError(error.IndexNamedSection, "indices are positional; named index sections are undecided");
+            if (p.peek().kind != .comma) break;
+            _ = p.next();
+            p.skipNlOnlyNewlinesBeforeBody();
+        }
+        if (p.peek().kind != .rbracket) return bindingError(error.UnclosedIndex, p.peek().text);
+        _ = p.next();
+        return args.items;
+    }
+
     // The same two-section grammar builds call packs and tuple/record values.
     // The opening parenthesis was consumed by the caller.
     fn parseEntries(p: *Parser) anyerror!struct { args: []Arg, is_pack: bool } {
@@ -988,7 +1038,7 @@ const Parser = struct {
             .kw_bindword => {
                 _ = p.next();
                 _ = try p.expect(.lparen);
-                const name = p.next();
+                const name = p.nextWord();
                 if (name.kind != .ident and name.kind != .op and name.kind != .eqeq and name.kind != .subtype)
                     return bindingError(error.BindwordNeedsWord, name.text);
                 _ = try p.expect(.rparen);
@@ -1018,6 +1068,16 @@ const Parser = struct {
                     return p.node(.{ .call = .{ .callee = t.text, .args = entries.args } });
                 }
                 return p.node(.{ .ident = .{ .name = t.text, .source = p.location(t.pos) } });
+            },
+            .lbracket => {
+                // Only the explicit call of the indexing word starts with a
+                // bracket. Array construction, including bare `[]`, is undecided.
+                if (!p.indexWordAhead() or p.toks[p.i + 2].kind != .lparen)
+                    return bindingError(error.PrefixBracketsUndecided, "index a value as a[i], or call [](a, i); bracket construction is undecided");
+                _ = p.nextWord();
+                _ = p.next();
+                const entries = try p.parseEntries();
+                return p.node(.{ .call = .{ .callee = "[]", .args = entries.args } });
             },
             .lparen => {
                 _ = p.next();
