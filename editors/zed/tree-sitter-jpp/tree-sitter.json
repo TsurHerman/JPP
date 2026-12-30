@@ -1,0 +1,20 @@
+{
+  "grammars": [
+    {
+      "name": "jpp",
+      "camelcase": "Jpp",
+      "scope": "source.jpp",
+      "path": ".",
+      "file-types": ["jpp"],
+      "external-files": ["src/scanner.c"]
+    }
+  ],
+  "metadata": {
+    "version": "0.1.0",
+    "license": "UNLICENSED",
+    "description": "Tree-sitter grammar for JPP, including embedded Zig grounds.",
+    "links": {
+      "repository": "https://github.com/TsurHerman/JPP"
+    }
+  }
+}

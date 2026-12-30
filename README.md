@@ -15,7 +15,8 @@ test catalog lives in `tests/README.md`.
 
 Syntax coloring for VS Code/Cursor and local HTML rendering is available in
 [`editors/vscode/`](editors/vscode/README.md), using one shared TextMate grammar
-with embedded Zig highlighting. This is editor tooling; semantic IDE features
+with embedded Zig highlighting. Tree-sitter language support for Zed is available
+in [`editors/zed/`](editors/zed/README.md). This is editor tooling; semantic IDE features
 such as diagnostics and go-to-definition remain unbuilt.
 
 ## How to read this document

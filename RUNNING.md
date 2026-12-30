@@ -7,6 +7,8 @@ semantics at comptime, and compiles the artifacts.
 For **VS Code / Cursor syntax coloring** and standalone local HTML previews,
 see [the JPP editor extension](editors/vscode/README.md). Its optional packaging
 and rendering tools use Node.js 22+; the installed grammar needs no Node setup.
+For **Zed language support** (Tree-sitter highlighting, outlines, indentation,
+and embedded Zig grounds), see [`editors/zed/`](editors/zed/README.md).
 
 ## The pipeline
 
@@ -271,6 +273,7 @@ pack syntax, and module paths; they do not reach Zig compilation.
 | `Base/` | the jpp library namespace — foundation plus explicit Memory, Scope, Reflection, FixedArray, Collection, Complex and LinearAlgebra modules; source modules can shadow matching bundled paths. Explicit `using Base.Zig` exposes native namespaces/types/constants; native calls still use `zig{}`. |
 | `design/` | rewritten design notebook: modules, packs, contracts, type families, numerics, binary artifacts and implementation sequence |
 | `editors/vscode/` | JPP TextMate grammar, VS Code/Cursor extension, and local HTML renderer; optional Node tooling |
+| `editors/zed/` | JPP Tree-sitter grammar and Zed language extension |
 | `tests/README.md` | the promise catalog and suite conventions (machinery tests live inline in `src/jpp.zig`) |
 | `spike/` | validated probes, each a self-contained proof of one mechanism (see below) |
 | `gen/` | derived output — gitignored, regenerate anytime |

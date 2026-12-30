@@ -1,0 +1,13 @@
+id = "jpp"
+name = "JPP"
+version = "0.1.0"
+schema_version = 1
+authors = ["Tsur Herman <tsur.herman@gmail.com>"]
+description = "Syntax coloring and language support for JPP, including embedded Zig grounds."
+repository = "https://github.com/TsurHerman/JPP"
+languages = ["languages/jpp"]
+
+[grammars.jpp]
+repository = "file:///Users/tsurherman/JPP"
+rev = "HEAD"
+path = "editors/zed/tree-sitter-jpp"
