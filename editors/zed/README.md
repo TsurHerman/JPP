@@ -4,10 +4,9 @@ Tree-sitter language support for `.jpp` files in [Zed](https://zed.dev), followi
 
 ## Install in Zed
 
-1. Ensure `[grammars.jpp]` in `extension.toml` points to your local JPP repository path (`repository = "file:///Users/<you>/JPP"`) and that `editors/zed/` is committed at `HEAD` (Zed fetches grammar sources from git `HEAD`).
-2. Open Zed and open the Command Palette (`Cmd+Shift+P` on macOS, `Ctrl+Shift+P` on Linux/Windows).
-3. Run **`zed: install dev extension`**.
-4. Select the `editors/zed` directory inside this repository (`/Users/<you>/JPP/editors/zed`).
+1. Open Zed and open the Extensions panel (`Cmd+Shift+X` on macOS, `Ctrl+Shift+X` on Linux/Windows), or press `Cmd+Shift+P` and run **`zed: install dev extension`**.
+2. Click **Install Dev Extension** in the top-right corner of Extensions.
+3. Select the `editors/zed` directory inside this repository.
 
 Zed downloads `wasi-sdk` automatically on first build and compiles `tree-sitter-jpp/src/parser.c` and `tree-sitter-jpp/src/scanner.c` to WebAssembly.
 

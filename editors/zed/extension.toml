@@ -8,6 +8,6 @@ repository = "https://github.com/TsurHerman/JPP"
 languages = ["languages/jpp"]
 
 [grammars.jpp]
-repository = "file:///Users/tsurherman/JPP"
-rev = "HEAD"
+repository = "https://github.com/TsurHerman/JPP"
+rev = "bfe75d9ecd29ee5ea7fe937b6978dd9caed08b18"
 path = "editors/zed/tree-sitter-jpp"
